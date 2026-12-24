@@ -538,7 +538,7 @@ private val TvProfilePromptDeferredRoutes: Set<String> = setOf(
  * sluggish 700ms default and a phone-snappy 200ms — a touch more deliberate for
  * the 10-foot view so focus settles, without the old drag (Jim, TV feel).
  */
-private const val TvPageFadeDurationMs = 500
+private val TvPageFadeDurationMs = if (org.siloserver.silo.tv.BuildConfig.ZIDOO_OPTIMIZED) 100 else 500
 
 @Composable
 fun TvAppNavigation(

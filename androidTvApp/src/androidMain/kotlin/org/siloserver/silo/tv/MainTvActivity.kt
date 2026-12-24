@@ -132,6 +132,7 @@ class MainTvActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        org.siloserver.silo.tv.zidoo.SiloZidooPerf.mark("activity_created")
 
         // Own our window insets so WindowInsets.ime is dispatched to Compose.
         // The login/server-setup screens already use imePadding()+bringIntoView
@@ -183,11 +184,14 @@ class MainTvActivity : ComponentActivity() {
 
         setContent {
             var startRoute by remember { mutableStateOf<String?>(null) }
-            var splashPlaybackComplete by remember { mutableStateOf(hasShownColdSplash) }
+            var splashPlaybackComplete by remember {
+                mutableStateOf(hasShownColdSplash || BuildConfig.ZIDOO_OPTIMIZED)
+            }
 
             LaunchedEffect(Unit) {
                 val route = resolveStartDestination()
                 startRoute = route
+                org.siloserver.silo.tv.zidoo.SiloZidooPerf.mark("auth_route_ready")
                 launchAuthenticatedStartupWarmup(route)
             }
 
@@ -200,6 +204,9 @@ class MainTvActivity : ComponentActivity() {
             SiloTvTheme {
                 val resolvedRoute = startRoute
                 val splashVisible = resolvedRoute == null || !splashPlaybackComplete
+                LaunchedEffect(splashVisible) {
+                    if (!splashVisible) org.siloserver.silo.tv.zidoo.SiloZidooPerf.mark("navigation_unblocked")
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -247,7 +254,14 @@ class MainTvActivity : ComponentActivity() {
                                 .focusRequester(splashFocus)
                                 .focusable(),
                         ) {
-                            if (!splashPlaybackComplete) {
+                            if (BuildConfig.ZIDOO_OPTIMIZED) {
+                                androidx.tv.material3.Text(
+                                    text = "Silo",
+                                    modifier = Modifier.align(Alignment.Center),
+                                    color = Color.White,
+                                    style = androidx.tv.material3.MaterialTheme.typography.displayMedium,
+                                )
+                            } else if (!splashPlaybackComplete) {
                                 // tvOS StartupSplashView parity: the video plays in a
                                 // SMALL centered box — min(25% of screen width, 440pt
                                 // → 220dp at Android TV scale) — on black, NOT
@@ -591,7 +605,15 @@ class MainTvActivity : ComponentActivity() {
                 // never waits on the title art request.
                 showTitleArt = { get<TitleArtStore>(TitleArtStore::class.java).state.value.showTitleArt },
                 warmPlayback = {
-                    warmPlaybackStartup(
+                    if (BuildConfig.ZIDOO_OPTIMIZED &&
+                        org.siloserver.silo.tv.zidoo.ZidooNativeSettings.enabled(this@MainTvActivity)
+                    ) {
+                        // Prime the server admission metadata but don't initialize
+                        // the unused Media3 transport and FFmpeg at cold launch.
+                        get<org.siloserver.silo.repository.PlaybackRepository>(
+                            org.siloserver.silo.repository.PlaybackRepository::class.java,
+                        ).warmStartupMetadata()
+                    } else warmPlaybackStartup(
                         playerSettingsStore = get(org.siloserver.silo.common.settings.PlayerSettingsStore::class.java),
                         playbackRepository = get(org.siloserver.silo.repository.PlaybackRepository::class.java),
                         capabilityDetector = get(org.siloserver.silo.common.player.PlaybackCapabilityDetector::class.java),

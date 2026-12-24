@@ -129,6 +129,7 @@ android {
         // build.gradle.kts for rationale.
         buildConfigField("boolean", "FFMPEG_AUDIO_ENABLED", "true")
         buildConfigField("boolean", "ZIDOO_DEV", "false")
+        buildConfigField("boolean", "ZIDOO_OPTIMIZED", "false")
     }
     // Lists the shipped languages in the system per-app language screen
     // (Settings → Apps → Silo → Language). Reads res/resources.properties.
@@ -164,6 +165,7 @@ android {
             if (zidooDev) {
                 applicationIdSuffix = ".zidoo"
                 versionNameSuffix = "-zidoo-dev"
+                buildConfigField("boolean", "ZIDOO_OPTIMIZED", "true")
                 manifestPlaceholders["siloLauncherLabel"] = "Silo"
                 buildConfigField("boolean", "ZIDOO_DEV", "true")
                 manifestPlaceholders["zidooProbeEnabled"] = "true"
@@ -173,6 +175,14 @@ android {
             buildConfigField("String", "RELEASE_CHANNEL", "\"dev\"")
         }
         release {
+            if (zidooDev) {
+                applicationIdSuffix = ".zidoo"
+                versionNameSuffix = "-zidoo-native"
+                manifestPlaceholders["siloLauncherLabel"] = "Silo"
+                manifestPlaceholders["zidooProbeEnabled"] = "true"
+                buildConfigField("boolean", "ZIDOO_DEV", "true")
+                buildConfigField("boolean", "ZIDOO_OPTIMIZED", "true")
+            }
             buildConfigField("String", "RELEASE_CHANNEL", "\"${siloReleaseChannel.get()}\"")
             // Launch-prep: full R8 + resource shrinking, sharing the root
             // proguard-rules.pro with :androidApp (same reflection/JNI-heavy
@@ -184,7 +194,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 rootProject.file("proguard-rules.pro"),
             )
-            if (hasReleaseSigning) {
+            if (zidooDev && allowDebugReleaseSigning) {
+                // Match the already-installed local development APK.
+                signingConfig = signingConfigs.getByName("debug")
+            } else if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             } else if (allowDebugReleaseSigning) {
                 // Debug-sign release builds for local smoke tests when

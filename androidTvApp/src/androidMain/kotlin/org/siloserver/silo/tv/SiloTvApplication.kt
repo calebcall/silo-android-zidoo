@@ -37,6 +37,7 @@ import org.siloserver.silo.common.images.buildSiloImageLoader
 class SiloTvApplication : Application(), Configuration.Provider, SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
+        org.siloserver.silo.tv.zidoo.SiloZidooPerf.mark("application_start")
         DiagnosticsStartup.installCrashCapture(this)
         // Before any request: every HTTP client sends this as its User-Agent.
         org.siloserver.silo.network.SiloUserAgent.install(
@@ -53,6 +54,7 @@ class SiloTvApplication : Application(), Configuration.Provider, SingletonImageL
             androidContext(this@SiloTvApplication)
             modules(sharedModules() + playerModule + playerInfraModule + marqueeModule + watchPartyModule + androidTvModule + diagnosticsModule)
         }
+        org.siloserver.silo.tv.zidoo.SiloZidooPerf.mark("dependency_graph_ready")
         DiagnosticsStartup.startCoordinator { koinApp.koin.get<DiagnosticsCoordinator>() }
         // Account-scoped preferences and local state: adopt pre-account values
         // into the migrated account (synchronously, before any store reads
@@ -132,6 +134,7 @@ class SiloTvApplication : Application(), Configuration.Provider, SingletonImageL
         }.onFailure {
             android.util.Log.w("SiloTvApplication", "Silo Direct starter init failed: ${it::class.simpleName}")
         }
+        org.siloserver.silo.tv.zidoo.SiloZidooPerf.mark("network_services_ready")
         // Measure the connection in the background after sign-in and each
         // return to the foreground, for Auto quality and Settings. Guarded —
         // without it playback sends no estimate.
@@ -229,6 +232,7 @@ class SiloTvApplication : Application(), Configuration.Provider, SingletonImageL
         }.onFailure {
             android.util.Log.w("SiloTvApplication", "Legacy download importer init failed", it)
         }
+        org.siloserver.silo.tv.zidoo.SiloZidooPerf.mark("application_ready")
     }
 
     override val workManagerConfiguration: Configuration

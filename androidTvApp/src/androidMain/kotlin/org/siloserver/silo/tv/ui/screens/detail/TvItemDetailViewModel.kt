@@ -1037,6 +1037,18 @@ class TvItemDetailViewModel(
      * season selection is preserved.
      */
     fun refreshOnReturn() {
+        // The appliance returns as soon as the final stop is durable. Keep
+        // the page interactive, but re-read the server only once it settles.
+        if (org.siloserver.silo.tv.BuildConfig.ZIDOO_OPTIMIZED) {
+            org.siloserver.silo.tv.zidoo.ZidooStopQueue.activeJob()?.let { pending ->
+                routePaused = false
+                viewModelScope.launch {
+                    pending.join()
+                    if (!routePaused) refreshOnReturn()
+                }
+                return
+            }
+        }
         // Back on the page (from playback, or the background): its own picks
         // whose writes have landed are dropped, whatever the page knows about
         // the playback. The server holds them, or something newer picked in
@@ -1242,7 +1254,7 @@ class TvItemDetailViewModel(
                 joinWarmup = !showRefusal,
                 // Nor may a return from the player settle on a pre-playback answer;
                 // if this read fails, the page keeps the exit spot it already shows.
-                fresh = playbackReturn != null,
+                fresh = playbackReturn != null || org.siloserver.silo.tv.BuildConfig.ZIDOO_OPTIMIZED,
             )) {
                 is ApiResult.Success -> {
                     // The playback just closed finished the title: the server

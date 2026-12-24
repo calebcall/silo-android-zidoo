@@ -117,6 +117,9 @@ class PlaybackSessionLifecycle(
     private var outageJob: Job? = null
     private val pendingStopLock = Any()
     private var pendingStopJob: Job? = null
+    // Appliance external players own their own session managers, but their
+    // durable stop work must obey the same admission/sign-out barrier.
+    private val externalStopJobs = mutableSetOf<Job>()
 
     /** Session [pendingStopJob] is stopping; guarded by `pendingStopLock`. */
     private var pendingStopSessionId: String? = null
@@ -787,8 +790,18 @@ class PlaybackSessionLifecycle(
      * must await this first, or the teardown lands as a 401.
      */
     suspend fun awaitPendingStop() {
-        val job = synchronized(pendingStopLock) { pendingStopJob } ?: return
-        job.join()
+        val jobs = synchronized(pendingStopLock) { listOfNotNull(pendingStopJob) + externalStopJobs }
+        for (job in jobs) job.join()
+    }
+
+    /** An external player journals its stop first, then registers its process-
+     * owned completion job before navigating back. This shares the normal
+     * credential-revocation and next-session fence without adopting Media3. */
+    fun trackExternalStop(job: Job) {
+        synchronized(pendingStopLock) { externalStopJobs.add(job) }
+        job.invokeOnCompletion {
+            synchronized(pendingStopLock) { externalStopJobs.remove(job) }
+        }
     }
 
     internal fun expectPlayerStop(stop: Job) {

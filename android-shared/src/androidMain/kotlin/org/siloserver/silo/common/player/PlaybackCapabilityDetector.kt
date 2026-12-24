@@ -178,9 +178,13 @@ class PlaybackCapabilityDetector(
      * audio, Dolby Vision RPU native library, libass JNI) off the main thread
      * so the first playback start never pays their cold initialization cost.
      */
-    fun warmStaticProbes() {
+    fun warmPlatformProbes() {
         runCatching { MediaCodecCapabilitiesProbe.probe() }
         runCatching { detectPlatformSoftwareAudioCodecs() }
+    }
+
+    fun warmStaticProbes() {
+        warmPlatformProbes()
         runCatching {
             if (FfmpegAudioSupport.isAvailable()) {
                 FfmpegAudioSupport.supportedCodecShortCodes()

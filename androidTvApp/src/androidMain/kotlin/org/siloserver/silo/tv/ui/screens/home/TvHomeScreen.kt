@@ -44,6 +44,7 @@ import org.siloserver.silo.tv.ui.focus.requestFocusUntilObserved
 import org.siloserver.silo.viewmodel.HomeDismissal
 import org.siloserver.silo.viewmodel.HomeViewModel
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.launch
 import org.siloserver.silo.common.R as CommonR
 import org.siloserver.silo.common.i18n.UiText
 import org.siloserver.silo.common.i18n.text
@@ -97,6 +98,28 @@ fun TvHomeScreen(
     viewModel: HomeViewModel = koinViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
+    val applianceContext = androidx.compose.ui.platform.LocalContext.current
+    if (org.siloserver.silo.tv.BuildConfig.ZIDOO_OPTIMIZED) {
+        val hasContent = state.sections.isNotEmpty()
+        LaunchedEffect(hasContent) {
+            if (hasContent) {
+                org.siloserver.silo.tv.zidoo.SiloZidooPerf.markFirstHome()
+                // Let the first real home frame render before warming native
+                // platform codec evidence off the UI thread.
+                kotlinx.coroutines.delay(750)
+                if (org.siloserver.silo.tv.zidoo.ZidooNativeSettings.enabled(applianceContext) &&
+                    org.siloserver.silo.tv.zidoo.SiloZidooPerf.claimNativeWarmup()
+                ) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        org.koin.core.context.GlobalContext.get()
+                            .get<org.siloserver.silo.common.player.PlaybackCapabilityDetector>()
+                            .warmPlatformProbes()
+                    }
+                    org.siloserver.silo.tv.zidoo.SiloZidooPerf.mark("native_platform_probes_warm")
+                }
+            }
+        }
+    }
     // The server already orders and hides rows for this profile, so Home
     // shows its populated rows in that order. A split-off Continue Listening
     // row sits right after the row it came from.
@@ -111,16 +134,36 @@ fun TvHomeScreen(
     // finishing playback), complementing the realtime socket. While Home is
     // paused (the player, a detail page or another tab covers it) realtime
     // updates wait, so a large Home is not re-read beside the player's buffer.
+    val returnScope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.lifecycle.compose.LifecycleResumeEffect(viewModel) {
         val refreshAllowed = shouldRefreshOnResume()
-        viewModel.onShown(refreshOnResume = refreshAllowed, deferPendingRefresh = !refreshAllowed)
-        onPauseOrDispose { viewModel.onHidden() }
+        val pending = if (org.siloserver.silo.tv.BuildConfig.ZIDOO_OPTIMIZED)
+            org.siloserver.silo.tv.zidoo.ZidooStopQueue.activeJob() else null
+        viewModel.onShown(
+            refreshOnResume = refreshAllowed && pending == null,
+            deferPendingRefresh = !refreshAllowed || pending != null,
+        )
+        val refresh = pending?.let { job ->
+            returnScope.launch {
+                job.join()
+                if (shouldRefreshOnResume()) viewModel.refreshFromRealtime()
+                else viewModel.runPendingRealtimeRefresh()
+            }
+        }
+        onPauseOrDispose {
+            refresh?.cancel()
+            viewModel.onHidden()
+        }
     }
     // A return from a detail page skips the resume refresh until the shell has
     // restored focus. An update that waited while Home was hidden runs then.
     val refreshAllowed = shouldRefreshOnResume()
     LaunchedEffect(refreshAllowed) {
-        if (refreshAllowed) viewModel.runPendingRealtimeRefresh()
+        if (refreshAllowed) {
+            if (org.siloserver.silo.tv.BuildConfig.ZIDOO_OPTIMIZED)
+                org.siloserver.silo.tv.zidoo.ZidooStopQueue.awaitPending()
+            viewModel.runPendingRealtimeRefresh()
+        }
     }
 
     when {

@@ -33,6 +33,7 @@ internal fun ZidooNativePlaybackScreen(
     LaunchedEffect(Unit) {
         if (!launched) {
             launched = true
+            SiloZidooPerf.mark("native_route_requested")
             try {
                 launcher.launch(Intent(context, ZidooPlaybackActivity::class.java).apply {
                     putExtra("content_id", contentId)

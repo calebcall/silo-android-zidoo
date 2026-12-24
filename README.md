@@ -1,5 +1,7 @@
 # Silo Android
 
+> **Unofficial Zidoo integration fork:** The zidoo-native branch adds native direct playback and an optimized Zidoo build, without replacing the firmware. See [Zidoo setup and build instructions](docs/zidoo-native.md). The upstream APK links below are for ordinary Silo, not this fork.
+
 Android **phone** and **Android TV** clients for the [Silo](https://github.com/Silo-Server/silo-server) self-hosted media server — stream and download your movies, shows, music, audiobooks, and ebooks, with quality-aware playback and multi-server/multi-profile support.
 
 Built as one shared business-logic core and two Jetpack Compose apps (touch + 10-foot TV). This branch uses the full Silo namespace cut: Kotlin packages live under `org.siloserver.silo`, and both apps share a single application ID `org.siloserver.silo` so they publish as one Google Play listing (Play routes each build by manifest feature filtering). Installs under legacy IDs do not upgrade in place; users should expect a fresh app install, sign-in, and offline media download.
