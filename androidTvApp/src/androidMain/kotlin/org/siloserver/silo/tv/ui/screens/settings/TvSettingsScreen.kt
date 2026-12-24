@@ -1384,6 +1384,13 @@ private fun TvPlaybackSettingsPane(
     var confirmingReset by remember { mutableStateOf(false) }
     var seekPicker by remember { mutableStateOf<Pair<SeekMedia, SeekDirection>?>(null) }
 
+    val zidooContext = LocalContext.current
+    val zidooAvailable = remember(zidooContext) {
+        org.siloserver.silo.tv.zidoo.ZidooNativeSettings.available(zidooContext)
+    }
+    var zidooNative by remember(zidooContext) {
+        mutableStateOf(org.siloserver.silo.tv.zidoo.ZidooNativeSettings.enabled(zidooContext))
+    }
     val bufferingQualityFocus = remember { FocusRequester() }
     val seekFallbackFocus = remember { FocusRequester() }
     val advancedReturnFocus = remember { FocusRequester() }
@@ -1469,13 +1476,25 @@ private fun TvPlaybackSettingsPane(
     TvSettingsPaneList(state = playbackList) {
         item {
             SettingsGroup(title = stringResource(CommonR.string.settings_playback_videoQualitySection)) {
+                if (zidooAvailable) {
+                    SettingsValueRow(
+                        label = "Video player",
+                        value = if (zidooNative) "Zidoo Native" else "Silo (Media3)",
+                        caption = "Zidoo Native uses original HTTP streams only. Select again to change the player.",
+                        focusRequester = firstFocusRequester,
+                        onClick = {
+                            zidooNative = !zidooNative
+                            org.siloserver.silo.tv.zidoo.ZidooNativeSettings.setEnabled(zidooContext, zidooNative)
+                        },
+                    )
+                }
                 SettingsValueRow(
                     label = stringResource(CommonR.string.settings_control_resolution),
                     value = QualityChoices.resolutionLabel(state.qualityResolution).text(),
                     onClick = { activePicker = PlaybackPicker.Resolution },
                     overridden = overridden(PlaybackSettingsKeys.PreferredQuality),
                     caption = QualityChoices.description(state.qualityResolution, state.maxBitrateKbps).text(),
-                    focusRequester = firstFocusRequester,
+                    focusRequester = firstFocusRequester.takeUnless { zidooAvailable },
                 )
                 SettingsValueRow(
                     label = stringResource(CommonR.string.settings_control_bitrate),

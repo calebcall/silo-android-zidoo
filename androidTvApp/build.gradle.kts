@@ -84,6 +84,10 @@ val isBuildingBundle = gradle.startParameter.taskNames.any {
     it.contains("bundle", ignoreCase = true)
 }
 
+// Local Zidoo experiments must never overwrite the official installation.
+// The release and ordinary debug identities remain unchanged.
+val zidooDev = providers.gradleProperty("zidooDev").map(String::toBoolean).getOrElse(false)
+
 android {
     val allowDebugReleaseSigning = providers
         .gradleProperty("allowDebugReleaseSigning")
@@ -108,6 +112,8 @@ android {
         // above stays distinct so the generated R/BuildConfig classes don't
         // collide with the phone module.
         applicationId = "org.siloserver.silo"
+        manifestPlaceholders["siloLauncherLabel"] = "@string/app_name"
+        manifestPlaceholders["zidooProbeEnabled"] = "false"
         minSdk = 24
         targetSdk = 36
         // Two artifacts under one listing need distinct versionCodes: phone =
@@ -122,6 +128,7 @@ android {
         // override without rebuilding the shared module. See androidApp's
         // build.gradle.kts for rationale.
         buildConfigField("boolean", "FFMPEG_AUDIO_ENABLED", "true")
+        buildConfigField("boolean", "ZIDOO_DEV", "false")
     }
     // Lists the shipped languages in the system per-app language screen
     // (Settings → Apps → Silo → Language). Reads res/resources.properties.
@@ -154,6 +161,13 @@ android {
     }
     buildTypes {
         debug {
+            if (zidooDev) {
+                applicationIdSuffix = ".zidoo"
+                versionNameSuffix = "-zidoo-dev"
+                manifestPlaceholders["siloLauncherLabel"] = "Silo"
+                buildConfigField("boolean", "ZIDOO_DEV", "true")
+                manifestPlaceholders["zidooProbeEnabled"] = "true"
+            }
             // en-XA (accented, longer) and ar-XB (mirrored) for layout checks.
             isPseudoLocalesEnabled = true
             buildConfigField("String", "RELEASE_CHANNEL", "\"dev\"")

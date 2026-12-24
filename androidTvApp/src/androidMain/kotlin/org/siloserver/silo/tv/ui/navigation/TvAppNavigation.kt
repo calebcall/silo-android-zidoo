@@ -2020,6 +2020,22 @@ fun TvAppNavigation(
             // the playback display first so the very first capability probe
             // describes the panel that will show the video.
             val playerContext = androidx.compose.ui.platform.LocalContext.current
+            // Experimental hardware playback only for ordinary local video starts.
+            // Remote, party and queue handoffs still need Silo's Media3 lifecycle.
+            if (org.siloserver.silo.tv.zidoo.ZidooNativeSettings.enabled(playerContext) &&
+                roomId == null && commandId == null && castLaunchId == null &&
+                episodeSelectionHandoffNonce == null && autoAdvanceCount == 0 &&
+                backStack.arguments?.getString(TvRoute.Player.ARG_SHUFFLE_ID) == null
+            ) {
+                org.siloserver.silo.tv.zidoo.ZidooNativePlaybackScreen(
+                    contentId = contentId,
+                    libraryId = backStack.arguments?.getString("libraryId")?.toIntOrNull(),
+                    fileId = preferredFileId,
+                    resumePositionSeconds = resumePositionOverride,
+                    onExit = { navController.leave(backStack) },
+                )
+                return@composable
+            }
             val capabilityDetector = koinInject<org.siloserver.silo.common.player.PlaybackCapabilityDetector>()
             // This early binding is superseded when TvPlayerScreen binds its
             // own during composition. The binding is a RememberObserver, so
