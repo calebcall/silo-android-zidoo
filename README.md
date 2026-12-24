@@ -1,12 +1,30 @@
-# Silo Android
+# Zidoo-compatible Android TV client for Silo
 
-> **Unofficial Zidoo integration fork:** The zidoo-native branch adds native direct playback and an optimized Zidoo build, without replacing the firmware. See [Zidoo setup and build instructions](docs/zidoo-native.md). The upstream APK links below are for ordinary Silo, not this fork.
+An unofficial compatibility fork of [Silo Android](https://github.com/Silo-Server/silo-android), adapted for Zidoo media players. Connect to your existing [Silo server](https://github.com/Silo-Server/silo-server) and browse your library with the Android TV client, while using Zidoo's native video player for original-file direct playback.
 
-Android **phone** and **Android TV** clients for the [Silo](https://github.com/Silo-Server/silo-server) self-hosted media server — stream and download your movies, shows, music, audiobooks, and ebooks, with quality-aware playback and multi-server/multi-profile support.
+**[GitHub Releases](https://github.com/calebcall/silo-android/releases)** · [Zidoo setup, building and troubleshooting](docs/zidoo-native.md) · [Upstream project](https://github.com/Silo-Server/silo-android)
 
-Built as one shared business-logic core and two Jetpack Compose apps (touch + 10-foot TV). This branch uses the full Silo namespace cut: Kotlin packages live under `org.siloserver.silo`, and both apps share a single application ID `org.siloserver.silo` so they publish as one Google Play listing (Play routes each build by manifest feature filtering). Installs under legacy IDs do not upgrade in place; users should expect a fresh app install, sign-in, and offline media download.
+This fork is independent and is not an official release from Silo Media or Zidoo. It does not replace the device firmware, require root, or need direct access to a NAS.
 
-> **Status:** WIP (`v0.3.x`). Silo Android is pre-1.0 and some areas remain under active development (see [Roadmap](#roadmap)).
+## Zidoo compatibility
+
+| Device | Android | APK architecture | Status |
+|---|---|---|---|
+| Zidoo Z9X | 9 | ARMv7 (`armeabi-v7a`) | Hardware tested |
+| Zidoo Z9X Pro | 11 | ARMv7 (`armeabi-v7a`) | Hardware tested |
+| Other Zidoo models | Varies | ARMv7 or ARM64 | Not qualified |
+
+The native route has been tested with 4K HEVC, Dolby Vision, DTS-HD Master Audio and TrueHD Atmos passthrough, seeking, pause/resume, Start Over, and Silo watch-progress synchronization. It streams the original file over HTTP from Silo, rather than bypassing the server. The optimized build reduces startup and playback handoff overhead and returns to the library without waiting for the server to acknowledge playback stopping.
+
+Native video playback is enabled by default on supported Zidoo devices. The ordinary Media3 player remains available in Settings → Playback → Video player. Some features, including automatic next episode, intro/credits skipping and passing explicit track selections to the native player, are not yet implemented. Hardware, firmware, display, receiver and media compatibility may vary.
+
+## About upstream Silo Android
+
+The source tree retains the upstream **phone** and **Android TV** clients for Silo — stream and download your movies, shows, music, audiobooks, and ebooks, with quality-aware playback and multi-server/multi-profile support. This fork's release is the Zidoo-compatible TV client only.
+
+The upstream project has one shared business-logic core and two Jetpack Compose apps (touch + 10-foot TV). Ordinary upstream builds share the application ID `org.siloserver.silo`; the Zidoo-compatible build uses the separate ID `org.siloserver.silo.zidoo`, so it can be installed alongside the official app.
+
+> **Upstream status:** WIP (`v0.3.x`). Silo Android is pre-1.0 and some areas remain under active development (see [Roadmap](#roadmap)).
 >
 > **Current exposure note:** Requests is live on both Android surfaces, gated by the server's `requests_enabled` flag (`/api/v2/requests/status`), and reached from the profile menu and search on phone and TV — matching the Apple clients. Request administration (approve, decline, retry, limits, auto-approve) stays in web admin. Other admin surfaces and session management are not exposed in the Android clients. Watch Party is experimental, behind Settings → Experimental → Watch Party (on in debug builds, off in release builds).
 
@@ -14,6 +32,7 @@ Built as one shared business-logic core and two Jetpack Compose apps (touch + 10
 
 ## Table of contents
 
+- [Zidoo compatibility](#zidoo-compatibility)
 - [What's inside](#whats-inside)
 - [Install APKs](#install-apks)
 - [Feature overview](#feature-overview)
@@ -33,9 +52,9 @@ Built as one shared business-logic core and two Jetpack Compose apps (touch + 10
 | | |
 |---|---|
 | **Apps** | Android phone · Android TV |
-| **Application ID** | `org.siloserver.silo` (shared by phone + TV — one Play listing) |
+| **Application ID** | Upstream: `org.siloserver.silo`; Zidoo: `org.siloserver.silo.zidoo` |
 | **Language / UI** | Kotlin 2.4.21 · Jetpack Compose (Material 3) · Compose for TV (`androidx.tv`) |
-| **Playback** | AndroidX **Media3 / ExoPlayer** 1.11.0 with a pinned FFmpeg audio fallback extension |
+| **Playback** | Zidoo native video player on supported devices; upstream AndroidX **Media3 / ExoPlayer** 1.11.0 with pinned FFmpeg audio fallback remains available |
 | **Networking** | **Ktor** 3.1.2 client · kotlinx.serialization · WebSockets for realtime |
 | **DI** | **Koin** 4.1.0 |
 | **Persistence** | AndroidX DataStore · EncryptedSharedPreferences (tokens) · WorkManager (downloads) |
@@ -45,13 +64,33 @@ Built as one shared business-logic core and two Jetpack Compose apps (touch + 10
 
 The clients talk to a Silo server over its `/api/v1/*` REST + WebSocket API. The server owns the library, scanning, metadata, transcoding decisions, and auth; the clients render it and drive playback.
 
-Android 7.0 and 7.1 (API 24/25) are supported on both phone and Android TV. Video and audiobook playback use the same Media3 service on every supported Android version.
+Android 7.0 and 7.1 (API 24/25) are supported on both phone and Android TV. The upstream Media3 service handles video and audiobook playback; on supported Zidoo devices, local movie and episode playback can instead use the native video player.
 
 ---
 
 ## Install APKs
 
-Silo Android has no store release yet, so install the newest tester build. These links always serve it. See [docs/releasing.md](docs/releasing.md).
+### Zidoo-compatible Android TV client
+
+Check this fork's [GitHub Releases](https://github.com/calebcall/silo-android/releases) for downloadable APKs. Choose the ARMv7 build for both hardware-tested devices, even if the device's processor is 64-bit capable: their installed Android application ABI is 32-bit.
+
+| APK | Use |
+|---|---|
+| `silo-zidoo-armv7.apk` | **Recommended for Z9X and Z9X Pro** |
+| `silo-zidoo-arm64.apk` | Devices with a 64-bit Android application ABI (untested) |
+| `silo-zidoo-universal.apk` | All bundled Android ABIs; larger download |
+
+1. Download the appropriate release APK and transfer it to the Zidoo using a USB drive or other accessible storage.
+2. Open the APK on the device and allow installation from the file manager if prompted.
+3. Launch the client, enter your Silo server URL, and sign in.
+
+No compilation, USB debugging, ADB, root access, or firmware changes are required for normal installation. If upgrading from a locally debug-signed test build, uninstall that test build first (this clears its local settings and sign-in). Later updates signed with the same release key can install over the public build.
+
+For source builds and advanced troubleshooting, see [Zidoo setup and build instructions](docs/zidoo-native.md).
+
+### Official upstream APKs (not Zidoo-specific)
+
+The following upstream tester builds are provided by the original project and do not include this fork's Zidoo native playback integration. See [upstream release documentation](docs/releasing.md).
 
 | App | Downloader code | Downloader link | Direct APK |
 |---|---:|---|---|
@@ -154,7 +193,7 @@ Three library layers under two app shells. Dependencies only point downward.
 Each app computes a start destination from registry/token/profile/offline state (`ServerSetup → Login → ProfileSelection → main`), then runs a Compose nav graph. The phone uses an Apple-aligned bottom shell (`Home`, `Libraries`, `For You`, `Calendar`, and conditional `Downloads`). The TV uses a tvOS-aligned top menu (`Home`, available media-type tabs, `For You`, `Calendar`, plus search/profile actions). Deep links handle device pairing through `silo://device?...` and supported HTTPS `/device` or `/auth/device` URLs.
 
 ### Playback pipeline
-The UI never owns the player directly — a `MediaController` drives the shared `SiloPlaybackService` (a Media3 `MediaSessionService`), so there is exactly one player and system session. For video, `PlaybackSessionManager` sends protocol-v3 capabilities and executes the server's direct/remux/transcode plan; classified failures and track/output changes use the v3 replan endpoint. `PlaybackSessionLifecycle` owns progress and outage handling. Offline playback bypasses the server through a local `file://` URI. The normative contract is in [`docs/playback`](docs/playback/README.md).
+For the upstream Media3 route, the UI never owns the player directly — a `MediaController` drives the shared `SiloPlaybackService` (a Media3 `MediaSessionService`), so there is exactly one player and system session. For video, `PlaybackSessionManager` sends protocol-v3 capabilities and executes the server's direct/remux/transcode plan; classified failures and track/output changes use the v3 replan endpoint. `PlaybackSessionLifecycle` owns progress and outage handling. Offline playback bypasses the server through a local `file://` URI. The upstream contract is in [`docs/playback`](docs/playback/README.md). The Zidoo native route hands the Silo-authorized original HTTP stream off to the firmware's video player and uses its status and activity result to synchronize Silo watch progress; see [the Zidoo integration notes](docs/zidoo-native.md).
 
 ### Persistence
 Per-profile/device player settings live in DataStore (debounced, flushed on `onStop`), tokens in `EncryptedSharedPreferences`, reader/audiobook local state in scoped stores or Room-backed projections, and downloaded bytes in public `MediaStore`/Downloads paths with original filenames and formats.
@@ -189,6 +228,8 @@ Tests live in each module's test source set (`commonTest`, `androidUnitTest`) us
 - A running **Silo server** for auth, browsing, and playback validation — see [`Silo-Server/silo-server`](https://github.com/Silo-Server/silo-server)
 
 ### Build
+
+For the optimized Zidoo-compatible APK, follow the [Zidoo build instructions](docs/zidoo-native.md). The ordinary upstream debug builds are unchanged:
 
 ```sh
 ./gradlew :androidApp:assembleDebug
@@ -228,6 +269,8 @@ On first launch, point the app at your Silo server URL, sign in, and pick a prof
 
 ## Contributing
 
+For problems specific to this Zidoo fork, use [this fork's issue tracker](https://github.com/calebcall/silo-android/issues). The following contribution guidance is retained from the upstream project.
+
 We accept pull requests from maintainers and eligible contributors. Contributors
 need a previous pull request merged in a Silo repository or a maintainer’s
 invitation.
@@ -258,7 +301,8 @@ Known gaps the docs track: TV has no reader/ebooks and no downloads management b
 
 ## Notes
 
-- The Android phone and TV apps share one application ID, `org.siloserver.silo`, and publish as a single Google Play listing; Play delivers the right build per device via manifest feature filtering (phone requires a touchscreen, TV requires leanback).
+- The upstream Android phone and TV builds share one application ID, `org.siloserver.silo`, and publish as a single Google Play listing; Play delivers the right build per device via manifest feature filtering (phone requires a touchscreen, TV requires leanback).
+- The Zidoo-compatible TV build uses its own separate application ID, `org.siloserver.silo.zidoo`, and is intended for sideloading.
 - The Android modules target Java 21.
 - The server repo lives at [`Silo-Server/silo-server`](https://github.com/Silo-Server/silo-server).
 
