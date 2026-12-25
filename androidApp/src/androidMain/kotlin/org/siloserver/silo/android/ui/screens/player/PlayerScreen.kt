@@ -74,6 +74,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.util.Consumer
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -119,6 +121,7 @@ import org.siloserver.silo.common.player.playerErrorMountAttribution
 import org.siloserver.silo.common.player.RefreshRateMatcher
 import org.siloserver.silo.common.player.rememberPlayerSpinnerVisible
 import org.siloserver.silo.common.player.SessionState
+import org.siloserver.silo.common.player.SubtitleFontsNotice
 import org.siloserver.silo.common.player.SubtitleManager
 import org.siloserver.silo.common.player.videoPlayerViewport
 import org.siloserver.silo.common.player.VideoPlayerMediaSpec
@@ -170,6 +173,7 @@ import org.siloserver.silo.watchtogether.WatchPartyAvailabilityRepository
 import org.siloserver.silo.watchtogether.watchPartyEligibility
 import org.siloserver.silo.watchtogether.watchPartyErrorText
 import org.siloserver.silo.watchtogether.watchPartyInviteUrl
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.google.common.util.concurrent.MoreExecutors
@@ -1936,6 +1940,46 @@ fun PlayerScreen(
         }
     }
 
+    // Closing the picture-in-picture window stops the video; expanding it plays
+    // on. Both only end the mode, so what the activity does next tells them
+    // apart: closing stops it, before or after the mode ends depending on the
+    // Android version. Plain listeners, since Compose runs no effects while the
+    // activity is stopped.
+    DisposableEffect(activity, mediaController, playWhenReadyReconciliationGate) {
+        val host = activity as? ComponentActivity
+        var leftPictureInPicture = false
+        fun pauseIfClosed() {
+            if (!leftPictureInPicture || host == null || host.isChangingConfigurations) return
+            if (host.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+            leftPictureInPicture = false
+            viewModel.onPictureInPictureClosed()
+            mediaController?.let { controller ->
+                if (controller.playWhenReady && playWhenReadyReconciliationGate.requestProgrammaticChange(false)) {
+                    controller.playWhenReady = false
+                }
+            }
+        }
+        val modeListener = Consumer<PictureInPictureModeChangedInfo> { info ->
+            // Android 10 and 11 can report the end after the expanded player has resumed.
+            leftPictureInPicture = !info.isInPictureInPictureMode &&
+                host?.lifecycle?.currentState != Lifecycle.State.RESUMED
+            pauseIfClosed()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> leftPictureInPicture = false
+                Lifecycle.Event.ON_STOP -> pauseIfClosed()
+                else -> Unit
+            }
+        }
+        host?.addOnPictureInPictureModeChangedListener(modeListener)
+        host?.lifecycle?.addObserver(observer)
+        onDispose {
+            host?.removeOnPictureInPictureModeChangedListener(modeListener)
+            host?.lifecycle?.removeObserver(observer)
+        }
+    }
+
     // Party only: leaving the app is a local suspension. Playback stops, the
     // room hears nothing, and returning re-syncs to the room.
     DisposableEffect(lifecycleOwner, watchParty, mediaController, playWhenReadyReconciliationGate) {
@@ -2288,6 +2332,10 @@ fun PlayerScreen(
                             },
                     )
                 }
+            }
+
+            if (!isInPictureInPictureMode) {
+                Box(videoSurfaceModifier) { videoBackend?.let { SubtitleFontsNotice(it, controlsReach) } }
             }
 
             // In tabletop posture the regular PlayerOverlay is deliberately

@@ -4,6 +4,7 @@ import org.siloserver.silo.common.remote.RemoteDevices
 import org.siloserver.silo.common.remote.whileRemoteAppVisible
 import org.siloserver.silo.common.remote.RemotePlaybackStatus
 
+import android.app.Activity
 import androidx.compose.animation.AnimatedContentTransitionScope
 import android.widget.Toast
 import dev.chrisbanes.haze.hazeSource
@@ -30,10 +31,12 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -49,6 +52,7 @@ import org.siloserver.silo.model.profile.Profile
 import org.siloserver.silo.repository.ProfileCommitResult
 import kotlinx.coroutines.withTimeoutOrNull
 import org.siloserver.silo.android.auth.ActiveProfileReset
+import org.siloserver.silo.android.auth.openAccountForPairing
 import org.siloserver.silo.android.profiles.ProfileLaunchAction
 import org.siloserver.silo.android.profiles.profileLaunchAction
 import org.siloserver.silo.common.downloads.DownloadStorage
@@ -68,6 +72,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import org.siloserver.silo.android.ui.components.LocalDownloadedContentIds
@@ -92,6 +97,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import org.siloserver.silo.common.ui.marquee.MarqueeBackdrop
 import androidx.lifecycle.DEFAULT_ARGS_KEY
@@ -215,6 +221,9 @@ private fun NavBackStackEntry.displayedDetailContentId(): String? =
 
 /** Set on a picker opened by the switcher's Manage profiles, until manage mode starts. */
 private const val StartsManagingKey = "startsManaging"
+
+/** Set on a sign-in page opened for a saved account that the server turned down: whose it is. */
+private const val SignInAgainAccountKey = "signInAgainAccount"
 
 /** Set on a detail entry that a title's "More like this" rail opened. */
 private const val OpenedFromRelatedRailKey = "openedFromRelatedRail"
@@ -447,6 +456,20 @@ fun AppNavigation(
     }
     SiloCastLaunchHaptics(siloCastController)
 
+    // Compose offers a form's marked fields for saving once they leave the
+    // screen, and an invitation link or an expired session can close a form the
+    // server hasn't accepted. Drop what was typed on every navigation: a form
+    // whose password was accepted has made its offer before it navigates.
+    val autofill = LocalAutofillManager.current
+    DisposableEffect(navController, autofill) {
+        // Adding a listener reports the screen already showing, which isn't a navigation.
+        var listening = false
+        val listener = NavController.OnDestinationChangedListener { _, _, _ -> if (listening) autofill?.cancel() }
+        navController.addOnDestinationChangedListener(listener)
+        listening = true
+        onDispose { navController.removeOnDestinationChangedListener(listener) }
+    }
+
     // Graceful handling of server-side session invalidation (refresh 401'd).
     // The TokenManager has already wiped the active account's tokens (the
     // account stays, needing to sign in again) by the time this fires: Change
@@ -460,6 +483,18 @@ fun AppNavigation(
                 launchSingleTop = true
             }
         }
+    }
+
+    // Same per-profile teardown as Switch Profile. Call it after leaving the
+    // shell, so the shell does not repaint first.
+    fun clearProfileCaches() {
+        overlayPrefsStore.clear()
+        activeProfileStore.reset()
+        cardPresentationStore.clear()
+        seekIntervalStore.clear()
+        episodeSpoilerStore.clear()
+        titleArtStore.clear()
+        advisoryAgeStore.clear()
     }
 
     // The server stopped accepting the active profile's PIN proof (an admin
@@ -499,15 +534,7 @@ fun AppNavigation(
                             popUpTo(0) { inclusive = true }
                             launchSingleTop = true
                         }
-                        // Same per-profile teardown as Switch Profile, after
-                        // leaving the shell so it does not repaint first.
-                        overlayPrefsStore.clear()
-                        activeProfileStore.reset()
-                        cardPresentationStore.clear()
-                        seekIntervalStore.clear()
-                        episodeSpoilerStore.clear()
-                        titleArtStore.clear()
-                        advisoryAgeStore.clear()
+                        clearProfileCaches()
                     }
                 }
             }
@@ -553,6 +580,17 @@ fun AppNavigation(
     // start route MainActivity chose. Look beneath the top too: Manage
     // Servers over Home would otherwise let Back reach Home with no profile
     // chosen, and every stack of profile screens has a tab at its root.
+    //
+    // Then keep looking. A move to another account closes its profile in the
+    // same save, and the step that would have opened the picker can be
+    // cancelled while the server is still being checked. Ask who's watching
+    // instead of leaving a profile's screens up with none open. Leave the
+    // screen to a flow that chooses it itself: a notification opening its own
+    // profile, Profile Selection, "Sign out & remove server", the switcher
+    // while it is open, Switch Profile, and the PIN prompt above, which waits
+    // behind playback and reading.
+    val profileAwayTracker: ProfileAwayTracker = koinInject()
+    val externalRoute by rememberUpdatedState(pendingExternalRoute)
     LaunchedEffect(navController) {
         val restoredRoute = navController.currentBackStackEntryFlow.first().destination.route
         val restoresProfileScreens = (restoredRoute != null && restoredRoute !in ProfileFreeRoutes) ||
@@ -569,6 +607,37 @@ fun AppNavigation(
                 launchSingleTop = true
             }
         }
+        merge(
+            navController.currentBackStackEntryFlow,
+            serverRegistry.activeAccount,
+            snapshotFlow { externalRoute to switcherOpenOver },
+            profileSwitchTeardown.switching,
+            profileAwayTracker.selectionRequired,
+            signOutTeardown.removingServer,
+            // Also looks again when a cast ends: until then its profile is the open one.
+            profileVerificationRecovery.promptChecks,
+        ).collect {
+            if (tokenManager.getAccessToken().isNullOrBlank() || !tokenManager.getProfileId().isNullOrBlank()) {
+                return@collect
+            }
+            val opensOwnProfile = (externalRoute?.scope as? ExternalRouteScope.Identity)?.switchesToTile == true
+            val chosenElsewhere = opensOwnProfile || profileAwayTracker.selectionRequired.value ||
+                signOutTeardown.removingServer.value || profileVerificationRecovery.pending.value != null ||
+                profileSwitchTeardown.switching.value ||
+                (switcherOpenOver != null && switcherOpenOver == navController.currentBackStackEntry?.id)
+            val signedIn = serverRegistry.activeAccount.value?.needsSignIn == false
+            val route = navController.currentBackStackEntry?.destination?.route
+            if (chosenElsewhere || !signedIn || route == null ||
+                route in ProfileFreeRoutes || route in ProfilePromptDeferredRoutes
+            ) {
+                return@collect
+            }
+            navController.navigate(Route.ProfileSelection.route) {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+            clearProfileCaches()
+        }
     }
 
     // Profile Selection's return rule (silo-apple `applyProfileReturnPolicy`):
@@ -576,7 +645,6 @@ fun AppNavigation(
     // Watching replaces whatever was on screen; with several accounts saved,
     // Change Account does. Playback that kept going in the background never
     // raises the request (see ProfileAwayTracker).
-    val profileAwayTracker: ProfileAwayTracker = koinInject()
     val profileLaunchPreferences: ProfileLaunchPreferences = koinInject()
     val activeProfileReset: ActiveProfileReset = koinInject()
     val downloadStorage: DownloadStorage = koinInject()
@@ -765,6 +833,7 @@ fun AppNavigation(
     val notificationTileSwitch = remember {
         org.siloserver.silo.android.push.NotificationTileSwitch(
             authRepository, serverRegistry, tokenManager, profileRepository, activeProfileReset, playerSettingsStore,
+            profileLaunchPreferences,
         )
     }
 
@@ -1155,8 +1224,9 @@ fun AppNavigation(
                 },
             )
         }
-        composable(Route.Login.route) {
+        composable(Route.Login.route) { backStackEntry ->
             LoginScreen(
+                signInAgainAccountId = backStackEntry.savedStateHandle.get<String>(SignInAgainAccountKey),
                 onNavigateToSignup = {
                     navController.navigate(Route.Signup.route)
                 },
@@ -1185,7 +1255,9 @@ fun AppNavigation(
             )
         }
         composable(Route.Setup.route) {
+            val activity = androidx.activity.compose.LocalActivity.current
             SetupScreen(
+                onLeave = { navController.leaveForm(activity) },
                 onNavigateToProfiles = {
                     navController.navigate(Route.ProfileSelection.route) {
                         popUpTo(Route.Setup.route) { inclusive = true }
@@ -1217,9 +1289,11 @@ fun AppNavigation(
         ) { backStackEntry ->
             val server = backStackEntry.arguments?.getString("server").orEmpty()
             val claimToken = backStackEntry.arguments?.getString("token").orEmpty()
+            val activity = androidx.activity.compose.LocalActivity.current
             InviteClaimScreen(
                 serverUrl = server,
                 token = claimToken,
+                onLeave = { navController.leaveForm(activity) },
                 onNavigateToLogin = {
                     navController.navigate(Route.Login.route) {
                         popUpTo(0) { inclusive = true }
@@ -1358,32 +1432,40 @@ fun AppNavigation(
              * the server becomes active with no account and sign-in follows,
              * its provider asked to offer another account; [startSignIn] (a
              * provider that takes it) has the login screen start that
-             * sign-in by itself, as on silo-apple. Either way the request is
-             * re-queued and comes back once that account has a profile.
+             * sign-in by itself, as on silo-apple. [signInAgain]: the server
+             * turned the account down, so its sign-in page comes first.
+             * Either way the request is re-queued and comes back once that
+             * account has a profile.
              */
-            fun switchAccountThenReturn(serverId: String?, pendingCode: String?, accountId: String?, startSignIn: Boolean) {
+            fun switchAccountThenReturn(
+                serverId: String?,
+                pendingCode: String?,
+                accountId: String?,
+                startSignIn: Boolean = false,
+                signInAgain: Boolean = false,
+            ) {
                 navScope.launch {
                     val target = serverId ?: serverRegistry.activeServerId.value ?: return@launch
                     // Settings still waiting to sync go to the account they
                     // were made on, before the switch.
                     signOutTeardown.flushPendingSettings()
-                    authRepository.switchToAccount(target, accountId)
-                    if (serverRegistry.activeServerId.value != target || serverRegistry.activeAccountId.value != accountId) {
-                        return@launch
-                    }
+                    val destination = openAccountForPairing(
+                        serverId = target,
+                        accountId = accountId,
+                        signInAgain = signInAgain,
+                        authRepository = authRepository,
+                        serverRegistry = serverRegistry,
+                        tokenManager = tokenManager,
+                        activeProfileReset = activeProfileReset,
+                    ) ?: return@launch
                     clearSwitchedIdentityCaches()
                     if (accountId == null) nativeSignInCoordinator.requestAccountChoice(target, autoStart = startSignIn)
                     onRequeueExternalRoute(pairDeviceRoute(pendingCode ?: code))
-                    val destination = if (tokenManager.getAccessToken().isNullOrBlank()) {
-                        Route.Login.route
-                    } else {
-                        activeProfileReset.clearActiveProfile()
-                        SignInHandoff.skipsSingleProfilePicker = true
-                        Route.ProfileSelection.route
-                    }
+                    if (destination == Route.ProfileSelection.route) SignInHandoff.skipsSingleProfilePicker = true
                     navController.navigate(destination) {
                         popUpTo(0) { inclusive = true }
                     }
+                    if (signInAgain) navController.currentBackStackEntry?.savedStateHandle?.set(SignInAgainAccountKey, accountId)
                 }
             }
             when (val resolved = match) {
@@ -1410,6 +1492,9 @@ fun AppNavigation(
                             onSwitchAccount = { selectedServerId, typedCode, accountId, startSignIn ->
                                 switchAccountThenReturn(selectedServerId ?: inPlace.id, typedCode, accountId, startSignIn)
                             },
+                            onSignInAgain = { selectedServerId, typedCode, accountId ->
+                                switchAccountThenReturn(selectedServerId ?: inPlace.id, typedCode, accountId, signInAgain = true)
+                            },
                         )
                     } else {
                         // A `token` link: only the active server's lookup takes it.
@@ -1419,10 +1504,9 @@ fun AppNavigation(
                                 pairingScope.launch {
                                     authRepository.switchToServer(resolved.entry.id)
                                     // Following a link is not choosing the
-                                    // profile last open there: it needs
-                                    // choosing (and its PIN) again, which
-                                    // routes through the picker below.
-                                    activeProfileReset.clearActiveProfile()
+                                    // profile last open there: the switch
+                                    // closed it, so the picker below asks.
+                                    clearSwitchedIdentityCaches()
                                     // Re-queue ONLY if the target server will send
                                     // the user through auth: that flow ends at
                                     // profile selection, whose popUpTo(0) wipes this
@@ -1498,6 +1582,9 @@ fun AppNavigation(
                         // "Not you? Switch account": an account to sign in to
                         // on the server the card names; then back to this code.
                         switchAccountThenReturn(selectedServerId, typedCode, accountId, startSignIn)
+                    },
+                    onSignInAgain = { selectedServerId, typedCode, accountId ->
+                        switchAccountThenReturn(selectedServerId, typedCode, accountId, signInAgain = true)
                     },
                 )
             }
@@ -1664,7 +1751,9 @@ fun AppNavigation(
             )
         }
         composable(Route.PasswordChange.route) {
+            val activity = androidx.activity.compose.LocalActivity.current
             PasswordChangeScreen(
+                onLeave = { navController.leaveForm(activity) },
                 onFinished = {
                     navController.navigate(Route.ProfileSelection.route) {
                         popUpTo(0) { inclusive = true }
@@ -2914,6 +3003,18 @@ private fun NavHostController.isDisplayingExactPlayerRoute(
     if (arguments.getString("libraryId") != null) return false
     val requestedTarget = playerRouteIntentOrNull(route) ?: return false
     return currentPlayerTarget?.let(requestedTarget::matches) == true
+}
+
+/**
+ * Back from an account form: to the screen below it, or out of Silo the way
+ * Android leaves an app's first screen.
+ */
+private fun NavHostController.leaveForm(activity: Activity?) {
+    when {
+        previousBackStackEntry != null -> popBackStack()
+        activity?.isTaskRoot == true -> activity.moveTaskToBack(true)
+        else -> activity?.finish()
+    }
 }
 
 /**

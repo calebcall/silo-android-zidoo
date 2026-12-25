@@ -10,17 +10,20 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import org.siloserver.silo.model.profile.ActiveProfileStore
 import org.siloserver.silo.common.downloads.DownloadEnqueuer
+import org.siloserver.silo.common.downloads.DownloadHttp
 import org.siloserver.silo.common.downloads.DownloadSubscriptionEvaluatorFactory
 import org.siloserver.silo.common.downloads.DownloadSubscriptionWorker
 import org.siloserver.silo.common.downloads.OfflineMediaResolver
 import org.siloserver.silo.common.downloads.DownloadStorage
 import org.siloserver.silo.common.downloads.DownloadWorker
+import org.siloserver.silo.common.downloads.withNewConnections
 import org.siloserver.silo.common.cast.SiloCastNsdBrowser
 import org.siloserver.silo.common.pairing.PairingDeviceId
 import org.siloserver.silo.common.pairing.CompanionDeviceLoginApprover
 import org.siloserver.silo.common.pairing.CompanionPairingCoordinator
 import org.siloserver.silo.common.discovery.LanServerDiscovery
 import org.siloserver.silo.common.discovery.LanServerProbe
+import org.siloserver.silo.common.network.SecureOriginResolver
 import org.siloserver.silo.common.discovery.NsdLanServiceBrowser
 import org.siloserver.silo.common.pairing.CompanionPairingNsdBrowser
 import org.siloserver.silo.common.pairing.CompanionPairingServerStore
@@ -54,6 +57,7 @@ import org.siloserver.silo.network.ServerRegistry
 import org.siloserver.silo.network.TokenManager
 import org.siloserver.silo.network.CleartextOriginConsent
 import org.siloserver.silo.network.createSecureSharedPrefs
+import org.siloserver.silo.network.createSiloClient
 import org.siloserver.silo.android.push.AndroidPushRegistrar
 import org.siloserver.silo.android.push.AndroidPushTokenProvider
 import org.siloserver.silo.android.push.FirebaseAndroidPushTokenProvider
@@ -421,6 +425,16 @@ val androidModule = module {
     single { DownloadEnqueuer(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { DownloadSubscriptionEvaluatorFactory(get(), get(), get()) }
     single { org.siloserver.silo.common.downloads.DownloadWaitReasons.create(androidContext()) }
+    single(DownloadHttp) {
+        createSiloClient(
+            tokenManager = get(),
+            deviceMetadataProvider = getOrNull(),
+            diagnosticsObserver = getOrNull(),
+            cleartextOriginConsent = getOrNull(),
+            accessChangeSignals = get(),
+            http1Only = true,
+        ).withNewConnections()
+    }
     // CoroutineWorker constructed by Koin's WorkerFactory — see
     // SiloApplication.onCreate `workManagerFactory()` call.
     worker {
@@ -430,11 +444,12 @@ val androidModule = module {
             repository = get(),
             storage = get(),
             metadataStore = get(),
-            httpClient = get(),
+            httpClient = get(DownloadHttp),
             authorities = get(),
             devices = get(),
             transitions = get(),
             gate = get(),
+            settings = get(),
         )
     }
     worker {
@@ -573,6 +588,9 @@ val androidModule = module {
     viewModel { HistoryViewModel(get(), get()) }
     viewModel { CollectionsViewModel(get()) }
     viewModel { params -> CollectionDetailViewModel(get(), get(), params.get()) }
+    viewModel { params ->
+        org.siloserver.silo.viewmodel.CollectionPlacementViewModel(params.get(), get(), get(), get(), get())
+    }
     viewModel { params -> org.siloserver.silo.viewmodel.SectionBrowseViewModel(get(), params.get()) }
     viewModel { RequestsViewModel(get()) }
     viewModel { RequestSearchViewModel(get()) }
@@ -646,7 +664,12 @@ val androidModule = module {
     viewModel { org.siloserver.silo.android.ui.screens.pairing.CompanionPairingViewModel(get(), get(), get()) }
     viewModel {
         val tokens = get<org.siloserver.silo.network.TokenManager>()
-        ServerSetupViewModel(get(), get(), hasSession = { !tokens.getAccessToken().isNullOrBlank() })
+        ServerSetupViewModel(
+            get(),
+            get(),
+            hasSession = { !tokens.getAccessToken().isNullOrBlank() },
+            secureOrigin = SecureOriginResolver()::secureOrigin,
+        )
     }
     viewModel {
         val signOut = get<org.siloserver.silo.android.auth.SignOutTeardown>()
@@ -682,7 +705,6 @@ val androidModule = module {
             registry = get(),
             authRepository = get(),
             tokenManager = get(),
-            profileRepository = get(),
             profilesRefresher = get(),
             flushPendingSettings = { signOut.flushPendingSettings() },
             clearProfileCaches = profileCacheReset(),

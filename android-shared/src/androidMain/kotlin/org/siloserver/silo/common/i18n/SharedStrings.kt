@@ -34,6 +34,10 @@ internal val SharedString.resId: Int
         SharedString.PasswordNotChanged -> R.string.signIn_passwordChange_error_notChanged
         SharedString.ProfileChooseLibrary -> R.string.profiles_access_error_chooseLibrary
         SharedString.ProfileAnyRating -> R.string.profiles_access_anyRating
+        SharedString.ProfileRatingG -> R.string.newProfile_rating_g
+        SharedString.ProfileRatingPg -> R.string.newProfile_rating_pg
+        SharedString.ProfileRatingPg13 -> R.string.newProfile_rating_pg13
+        SharedString.ProfileRatingR -> R.string.newProfile_rating_r
         SharedString.ProfileCeilingAny -> R.string.profiles_access_ceilingAny
         SharedString.ProfileCeiling -> R.string.profiles_access_ceiling
         SharedString.ProfileLibrariesFailed -> R.string.newProfile_librariesFailed
@@ -42,6 +46,8 @@ internal val SharedString.resId: Int
         SharedString.PinWrong -> R.string.pin_wrong
         SharedString.PinIncorrect -> R.string.pin_error_incorrect
         SharedString.PinNetworkError -> R.string.pin_error_network
+        SharedString.CardYearRange -> R.string.shell_card_yearRange
+        SharedString.CardYearsToPresent -> R.string.shell_card_yearsToPresent
         SharedString.HomeLoadFailed -> R.string.home_error_loadFailed
         SharedString.HomeSignedOut -> R.string.home_error_signedOut
         SharedString.HomeEditorLoadFailed -> R.string.home_editor_loadFailed
@@ -51,6 +57,8 @@ internal val SharedString.resId: Int
         SharedString.CalendarSignedOut -> R.string.calendar_error_signedOut
         SharedString.BoxSetLoadFailed -> R.string.boxSets_error_loadFailed
         SharedString.CollectionsLoadFailed -> R.string.collections_error_loadCollections
+        SharedString.CollectionChangeUnconfirmed -> R.string.collections_error_unconfirmedChange
+        SharedString.CollectionPinUpdateFailed -> R.string.collections_pin_updateFailed
         SharedString.RecommendationsLoadFailed -> R.string.home_forYou_loadFailed
         SharedString.RecommendationsSignedOut -> R.string.home_forYou_signedOut
         SharedString.RowLoadFailed -> R.string.rowPage_loadFailed

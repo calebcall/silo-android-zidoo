@@ -32,7 +32,9 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
@@ -50,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
@@ -101,6 +104,7 @@ import org.siloserver.silo.network.AccessChangeSignals
 import org.siloserver.silo.network.IdentityTransitionBarrier
 import org.siloserver.silo.repository.CatalogRepository
 import org.siloserver.silo.metadata.DescriptionTranslationPhase
+import org.siloserver.silo.metadata.descriptionTranslationOffer
 import org.siloserver.silo.model.feature.MetadataAiFeatureStore
 import org.siloserver.silo.model.metadata.MetadataAiOnView
 import org.siloserver.silo.common.thememusic.DetailThemeMusic
@@ -110,6 +114,7 @@ import org.siloserver.silo.model.catalog.hasMachineTranslatedOverview
 import org.siloserver.silo.model.catalog.pendingEpisodeTranslationLanguage
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
 import org.siloserver.silo.android.cast.engagedStatus
 import org.siloserver.silo.android.ui.components.SiloMenuHeader
 import org.siloserver.silo.android.ui.screens.player.PlaySource
@@ -447,6 +452,8 @@ fun ItemDetailScreen(
         action: (DownloadQuality) -> Unit,
     ) {
         runDownloadAction(requirePermission = requirePermission) {
+            // The right can be withdrawn while the storage prompt is up.
+            if (!mayStartDownloads(viewModel.downloadCapability.value)) return@runDownloadAction
             val presets = allowedQualities.ifEmpty { listOf(DownloadQuality.Original) }
             if (presets.size <= 1) {
                 // A single choice (books, or a transcode-disabled account) needs
@@ -563,8 +570,6 @@ fun ItemDetailScreen(
                 val metadataAiStatus by metadataAiStore.status.collectAsState()
                 val translationPhase by viewModel.translationPhase.collectAsState()
                 val translatingSeasonContentId by viewModel.translatingSeasonContentId.collectAsState()
-                val translationEligible = metadataAiStatus.onView != MetadataAiOnView.Off &&
-                    detail.pendingTranslationLanguage != null
                 // `auto` on-view mode fires once per (content, language); the
                 // controller latches so recompositions can't re-queue jobs. Leaving
                 // the page stops a translation, so coming back asks again.
@@ -595,20 +600,34 @@ fun ItemDetailScreen(
                         }
                     }
                 }
-                val translationSlot: (@Composable () -> Unit)? = if (translationEligible &&
-                    (metadataAiStatus.onView == MetadataAiOnView.Button ||
-                        translationPhase != DescriptionTranslationPhase.Idle)
-                ) {
+                val seasonTranslationPhase by viewModel.seasonTranslationPhase.collectAsState()
+                val seasonTranslationContentId by viewModel.seasonTranslationContentId.collectAsState()
+                val shownSeasonContentId = state.seasons
+                    .firstOrNull { it.seasonNumber == state.selectedSeasonNumber }
+                    ?.contentId
+                val translationOffer = descriptionTranslationOffer(
+                    mode = metadataAiStatus.onView,
+                    item = translationPhase.takeIf { detail.pendingTranslationLanguage != null },
+                    season = when {
+                        detail.type != "series" || pendingEpisodeLanguage == null -> null
+                        seasonTranslationContentId == shownSeasonContentId -> seasonTranslationPhase
+                        else -> DescriptionTranslationPhase.Idle
+                    },
+                )
+                val showsMachineTranslated = translationOffer != DescriptionTranslationPhase.Translating &&
+                    hasMachineTranslatedOverview(detail.machineTranslatedFields) && !detail.overview.isNullOrBlank()
+                val translationSlot: (@Composable () -> Unit)? = if (translationOffer != null || showsMachineTranslated) {
                     {
-                        DescriptionTranslationSection(
-                            phase = translationPhase,
-                            onTranslate = { viewModel.translateDescription() },
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (showsMachineTranslated) DetailMachineTranslatedLabel()
+                            translationOffer?.let {
+                                DescriptionTranslationSection(phase = it, onTranslate = viewModel::translateDescriptions)
+                            }
+                        }
                     }
-                } else if (hasMachineTranslatedOverview(detail.machineTranslatedFields) &&
-                    !detail.overview.isNullOrBlank()
-                ) {
-                    { DetailMachineTranslatedLabel() }
                 } else {
                     null
                 }
@@ -644,6 +663,7 @@ fun ItemDetailScreen(
                             records = downloadRecords,
                             hasLocalMedia = audiobookVersion?.let { audiobookLocalDownload != null },
                         )
+                        val downloadOffer = detailDownloadOffer(downloadCapability, downloadState.hasDownload)
 
                         org.siloserver.silo.android.ui.screens.audiobook.AudiobookDetailContent(
                             detail = detail,
@@ -682,7 +702,8 @@ fun ItemDetailScreen(
                             onPersonClick = onPersonClick,
                             onItemClick = onSimilarItemClick,
                             translation = translationSlot,
-                            onDownloadClick = audiobookVersion?.let { version ->
+                            downloadOffer = downloadOffer,
+                            onDownloadClick = audiobookVersion?.takeIf { downloadOffer != DetailDownloadOffer.Hidden }?.let { version ->
                                 {
                                     runDownloadTap(
                                         downloadState = downloadState,
@@ -733,6 +754,7 @@ fun ItemDetailScreen(
                             records = downloadRecords,
                             hasLocalMedia = selectedBookVersion?.let { selectedBookLocalDownload != null },
                         )
+                        val downloadOffer = detailDownloadOffer(downloadCapability, downloadState.hasDownload)
 
                         org.siloserver.silo.android.ui.screens.book.BookDetailContent(
                             detail = detail,
@@ -747,7 +769,11 @@ fun ItemDetailScreen(
                             onReadClick = { fileId -> onBookReadClick(detail.contentId, fileId) },
                             onFavoriteClick = { viewModel.toggleFavorite() },
                             onWatchlistClick = { viewModel.toggleWatchlist() },
-                            onDownloadClick = selectedBookVersion?.takeIf { it.isSupportedEbookVersion() }?.let { version ->
+                            // Without an action the book page's own button reads "Download Unavailable".
+                            isDownloadLoading = downloadOffer == DetailDownloadOffer.Loading,
+                            onDownloadClick = selectedBookVersion?.takeIf {
+                                downloadOffer == DetailDownloadOffer.Available && it.isSupportedEbookVersion()
+                            }?.let { version ->
                                 {
                                     runDownloadTap(
                                         downloadState = downloadState,
@@ -841,11 +867,7 @@ fun ItemDetailScreen(
                         // when nextEpisode has none, or the dialog would show a
                         // "stopped at" time that Resume won't honor (both buttons
                         // would start the episode at 0).
-                        val seriesResume = if (nextEpisode != null) {
-                            playbackResumePosition(nextEpisode)
-                        } else {
-                            playbackResumePosition(detail.userData)
-                        }
+                        val seriesResume = nextEpisode?.let { playbackResumePosition(it) }
                         val selectedEpisode = EpisodeRange.rowFor(state.episodes, state.selectedEpisodeContentId)
                         val selectedEpisodeDetail = state.selectedEpisodeDetail?.takeIf { it.contentId == selectedEpisode?.contentId }
                         // Auto resolves like the movie page and playback, so
@@ -876,6 +898,7 @@ fun ItemDetailScreen(
                             records = episodeDownloadRecords,
                             hasLocalMedia = selectedEpisodeVersion?.let { localDownloadFor(it.fileId) != null },
                         )
+                        val downloadOffer = detailDownloadOffer(downloadCapability, episodeDownloadState.hasDownload)
                         val selectedEpisodeResume = detailResumePosition(
                             selectedEpisode?.userData, selectedEpisodeDisplayed, selectedEpisodeVersions,
                         )
@@ -968,8 +991,9 @@ fun ItemDetailScreen(
                                 }
                             },
                             playLabel = seriesTv?.let { playingOn(it) },
-                            onPlayClick = if (seriesTv != null) onOpenCastRemote else ({
-                                selectedEpisode?.let {
+                            // Only an episode plays; the player can't open the series itself.
+                            onPlayClick = onOpenCastRemote.takeIf { seriesTv != null } ?: selectedEpisode?.let {
+                                {
                                     guardedPlay(
                                         it.contentId,
                                         selectedEpisodeFileId,
@@ -978,23 +1002,15 @@ fun ItemDetailScreen(
                                         state.pickedSubtitleIndex,
                                         if (episodeMatchesEdition) selectedEpisodeResume else 0.0,
                                     )
-                                } ?: nextEpisode?.let {
-                                    guardedPlay(it.contentId, null, false, null, null, playbackResumePosition(it))
-                                } ?: guardedPlay(
-                                    detail.contentId,
-                                    null,
-                                    false,
-                                    null,
-                                    null,
-                                    playbackResumePosition(detail.userData),
-                                )
-                            }),
+                                }
+                            } ?: nextEpisode?.let {
+                                { guardedPlay(it.contentId, null, false, null, null, playbackResumePosition(it)) }
+                            },
                             primaryProgress = if (seriesTv != null) null else resumeFraction(
                                 activeSeriesResume,
                                 when {
                                     selectedEpisode != null -> selectedEpisode.userData?.durationSeconds
-                                    nextEpisode != null -> nextEpisode.userData?.durationSeconds
-                                    else -> detail.userData?.durationSeconds
+                                    else -> nextEpisode?.userData?.durationSeconds
                                 },
                             ),
                             onPlayFromBeginning = activeSeriesResume?.takeIf { seriesTv == null }?.let {
@@ -1010,7 +1026,7 @@ fun ItemDetailScreen(
                                         )
                                     } ?: nextEpisode?.let { ep ->
                                         guardedPlay(ep.contentId, null, false, null, null, fromBeginning = true)
-                                    } ?: guardedPlay(detail.contentId, null, false, null, null, fromBeginning = true)
+                                    }
                                 }
                             },
                             resumeStoppedAtLabel = activeSeriesResume?.let { formatResumeStoppedAt(it) },
@@ -1062,7 +1078,9 @@ fun ItemDetailScreen(
                             onPlayExtra = { extra ->
                                 guardedPlay(extra.contentId, extra.fileId, false, null, null, 0.0)
                             },
-                            onSeriesDownloadClick = {
+                            downloadOffer = downloadOffer,
+                            // A saved episode keeps its own control; that doesn't offer the rest of the show.
+                            onSeriesDownloadClick = if (!mayStartDownloads(downloadCapability)) null else ({
                                 // Series/season batches are Original-only server-side
                                 // (501 bulk_quality_unavailable otherwise), so no
                                 // quality picker — just start the batch. GAP 3.
@@ -1075,7 +1093,7 @@ fun ItemDetailScreen(
                                         viewModel.onSeriesDownloadTapped()
                                     }
                                 }
-                            },
+                            }),
                             seriesDownloadState = seriesDownloadState,
                             onSeasonDownloadClick = if (downloadCapability?.seasonDownload == true) {
                                 { season ->
@@ -1086,7 +1104,7 @@ fun ItemDetailScreen(
                             },
                             isSeasonDownloaded = seasonDownloaded,
                             episodeDownloadState = episodeDownloadState,
-                            onEpisodeDownloadClick = selectedEpisodeVersion?.let { version ->
+                            onEpisodeDownloadClick = selectedEpisodeVersion?.takeIf { downloadOffer != DetailDownloadOffer.Hidden }?.let { version ->
                                 selectedEpisodeDetail?.let { episode ->
                                     {
                                         runDownloadTap(
@@ -1183,6 +1201,7 @@ fun ItemDetailScreen(
                             records = downloadRecords,
                             hasLocalMedia = selectedVersion?.let { selectedLocalDownload != null },
                         )
+                        val downloadOffer = detailDownloadOffer(downloadCapability, downloadState.hasDownload)
 
                         val movieResume = detailResumePosition(detail.userData, selectedVersion, detail.versions)
                         val canChooseDownload = detail.type == "movie" && downloadCapability?.isUsable == true &&
@@ -1304,7 +1323,8 @@ fun ItemDetailScreen(
                             },
                             isDownloaded = downloadState.isDownloaded,
                             downloadProgress = downloadState.progress,
-                            onDownloadTapped = selectedVersion?.let { v ->
+                            downloadOffer = downloadOffer,
+                            onDownloadTapped = selectedVersion?.takeIf { downloadOffer != DetailDownloadOffer.Hidden }?.let { v ->
                                 {
                                     runDownloadTap(
                                         downloadState = downloadState,
@@ -1364,6 +1384,11 @@ fun ItemDetailScreen(
             }
         }
 
+        // An open sheet follows the server: it closes when downloads are withdrawn,
+        // and drops a quality that is no longer offered.
+        LaunchedEffect(downloadCapability) {
+            if (!mayStartDownloads(downloadCapability)) showDownloadQualityPicker = false
+        }
         if (showDownloadQualityPicker) {
             DownloadQualityPickerSheet(
                 onQualitySelected = { quality ->
@@ -1384,7 +1409,7 @@ fun ItemDetailScreen(
                 },
                 estimate = pendingDownloadEstimate,
                 availableBytes = remember { downloadStorage.usableSpaceBytes() },
-                allowedQualities = pendingDownloadAllowedQualities,
+                allowedQualities = pendingDownloadAllowedQualities.filter { it in allowedVideoQualities },
                 qualityLabel = { quality -> downloadCapability.labelFor(quality) },
             )
         }

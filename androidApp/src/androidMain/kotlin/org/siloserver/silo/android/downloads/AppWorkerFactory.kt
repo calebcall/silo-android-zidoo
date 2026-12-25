@@ -7,6 +7,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import org.siloserver.silo.common.data.sync.SyncEngine
 import org.siloserver.silo.common.data.sync.SyncWorker
+import org.siloserver.silo.common.downloads.DownloadHttp
 import org.siloserver.silo.common.downloads.DownloadStorage
 import org.siloserver.silo.common.downloads.DownloadSubscriptionEvaluatorFactory
 import org.siloserver.silo.common.downloads.DownloadSubscriptionWorker
@@ -56,7 +57,7 @@ class AppWorkerFactory : WorkerFactory() {
                     repository = koin.get<DownloadsRepository>(),
                     storage = koin.get<DownloadStorage>(),
                     metadataStore = koin.get<org.siloserver.silo.common.downloads.DownloadMetadataStore>(),
-                    httpClient = koin.get<HttpClient>(),
+                    httpClient = koin.get<HttpClient>(DownloadHttp),
                     authorities = koin.get(),
                     devices = koin.get(),
                     transitions = koin.get(),
@@ -66,6 +67,7 @@ class AppWorkerFactory : WorkerFactory() {
                             koin.get<org.siloserver.silo.repository.ProfileRepository>().getActiveProfileId()
                     },
                     activeAccount = { koin.get<org.siloserver.silo.network.ServerRegistry>().activeAccountId.value },
+                    settings = koin.get(),
                 )
             }
             DownloadStatusWorker::class.java.name -> {

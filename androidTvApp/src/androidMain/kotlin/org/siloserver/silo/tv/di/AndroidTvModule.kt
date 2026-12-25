@@ -475,7 +475,12 @@ val androidTvModule = module {
     // Auth ViewModels
     viewModel {
         val tokens = get<org.siloserver.silo.network.TokenManager>()
-        TvServerSetupViewModel(get(), get(), hasSession = { !tokens.getAccessToken().isNullOrBlank() })
+        TvServerSetupViewModel(
+            get(),
+            get(),
+            hasSession = { !tokens.getAccessToken().isNullOrBlank() },
+            secureOrigin = org.siloserver.silo.common.network.SecureOriginResolver()::secureOrigin,
+        )
     }
     viewModel { org.siloserver.silo.tv.ui.screens.auth.TvSetupViewModel(get()) }
     viewModel { org.siloserver.silo.tv.ui.screens.auth.TvSignupViewModel(get()) }
@@ -776,6 +781,9 @@ val androidTvModule = module {
             collectionId = params.get(),
             initialTitle = params.get(),
         )
+    }
+    viewModel { params ->
+        org.siloserver.silo.viewmodel.CollectionPlacementViewModel(params.get(), get(), get(), get(), get())
     }
 
     // Settings.

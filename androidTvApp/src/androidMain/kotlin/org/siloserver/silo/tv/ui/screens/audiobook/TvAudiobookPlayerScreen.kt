@@ -2,11 +2,22 @@
 
 package org.siloserver.silo.tv.ui.screens.audiobook
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import android.content.ComponentName
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -14,6 +25,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -39,6 +51,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -95,6 +109,7 @@ import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.ui.res.stringResource
 import org.siloserver.silo.common.R as CommonR
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.text.style.TextOverflow
 import org.siloserver.silo.common.player.errorText
 import org.siloserver.silo.common.player.skipIntervalErrorText
 
@@ -475,21 +490,19 @@ fun TvAudiobookPlayerScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     color = palette.accent.copy(alpha = 0.9f),
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Spacer(Modifier.height(metrics.progressTopGapDp.dp))
                             TvAudiobookProgressBar(
-                                fraction = (state.positionSeconds / state.durationSeconds.coerceAtLeast(1.0)).toFloat(),
-                                positionLabel = formatAudiobookTime(state.positionSeconds),
-                                remainingLabel = "-" + formatAudiobookTime(
-                                    AudiobookChapters.listeningTime(
-                                        state.durationSeconds - state.positionSeconds,
-                                        state.playbackSpeed,
-                                    ),
-                                ),
-                                chapterMarkers = state.chapters,
+                                positionSeconds = state.positionSeconds,
                                 durationSeconds = state.durationSeconds,
+                                playbackSpeed = state.playbackSpeed,
+                                chapterMarkers = state.chapters,
                                 accent = palette.accent,
+                                onSeek = viewModel::seekTo,
+                                focusSuppressed = playerFocusSuppressed,
+                                modifier = Modifier.focusProperties { down = playPauseFocus },
                             )
                             Spacer(Modifier.height(metrics.transportTopGapDp.dp))
                             TvAudiobookTransportRow(
@@ -517,7 +530,15 @@ fun TvAudiobookPlayerScreen(
                             )
                             Spacer(Modifier.height(metrics.utilityTopGapDp.dp))
                             TvAudiobookSecondaryControls(
-                                modifier = Modifier.focusProperties { up = playPauseFocus },
+                                modifier = Modifier.focusProperties {
+                                    this.onExit = {
+                                        when (requestedFocusDirection) {
+                                            FocusDirection.Up -> playPauseFocus.requestFocus()
+                                            // After a wrapped line, the nearest button is in the row above.
+                                            FocusDirection.Right -> cancelFocusChange()
+                                        }
+                                    }
+                                },
                                 focusSuppressed = playerFocusSuppressed,
                                 speedLabel = tvAudiobookSpeedLabel(state.playbackSpeed),
                                 sleepLabel = tvAudiobookSleepLabel(
@@ -700,40 +721,127 @@ private val TvAudiobookFallbackAccent = Color(0xFFEDEDED)
 internal val TvAudiobookControlFill = Color.White.copy(alpha = 0.12f)
 internal val TvAudiobookControlFocusedFill = Color(0xFFF2F2F2)
 
+/** How long the remote rests before the timeline jumps to the previewed time. */
+private const val TvAudiobookScrubCommitMillis = 900L
+
+/**
+ * Apple's tvOS `AudioScrubberSection`: one focus stop. Left and Right move a
+ * preview by about a hundredth of the book, 10 to 60 seconds a press. Select,
+ * a short rest or leaving the bar jumps there; Back drops the preview.
+ */
 @Composable
 private fun TvAudiobookProgressBar(
-    fraction: Float,
-    positionLabel: String,
-    remainingLabel: String,
-    chapterMarkers: List<VersionChapter>,
+    positionSeconds: Double,
     durationSeconds: Double,
+    playbackSpeed: Float,
+    chapterMarkers: List<VersionChapter>,
     accent: Color,
+    onSeek: (Double) -> Unit,
+    focusSuppressed: Boolean,
+    modifier: Modifier = Modifier,
 ) {
-    Column(Modifier.fillMaxWidth()) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(10.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(Color.White.copy(alpha = 0.16f)),
-        ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    var preview by remember { mutableStateOf<Double?>(null) }
+    // Counts moves, so one that stays at the start or end of the book still restarts the rest.
+    var moves by remember { mutableIntStateOf(0) }
+    val shown = preview ?: positionSeconds
+    val fraction = (shown / durationSeconds.coerceAtLeast(1.0)).coerceIn(0.0, 1.0).toFloat()
+    val trackHeight by animateDpAsState(if (isFocused) 16.dp else 10.dp, tween(150), label = "abTimelineHeight")
+    val positionLabel = stringResource(CommonR.string.player_progress_position)
+    val positionState = stringResource(
+        CommonR.string.player_progress_positionState,
+        formatAudiobookTime(shown),
+        formatAudiobookTime(durationSeconds),
+    )
+
+    fun commit() {
+        preview?.let(onSeek)
+        preview = null
+    }
+
+    LaunchedEffect(moves) {
+        if (preview != null) {
+            delay(TvAudiobookScrubCommitMillis)
+            commit()
+        }
+    }
+    // Composed after the screen's own handler, so it gets Back first.
+    BackHandler(enabled = preview != null) { preview = null }
+
+    Column(
+        modifier
+            .fillMaxWidth()
+            .tvFocusSuppressed(focusSuppressed)
+            .onFocusChanged { if (!it.isFocused) commit() }
+            .focusable(interactionSource = interactionSource)
+            .onPreviewKeyEvent { event ->
+                when (event.key) {
+                    Key.DirectionLeft, Key.DirectionRight -> {
+                        if (event.type == KeyEventType.KeyDown && durationSeconds > 0) {
+                            val step = (durationSeconds / 100).coerceIn(10.0, 60.0)
+                            val move = if (event.key == Key.DirectionLeft) -step else step
+                            // From the preview itself: a held key can repeat before the next frame.
+                            preview = ((preview ?: positionSeconds) + move).coerceIn(0.0, durationSeconds)
+                            moves++
+                        }
+                        true
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        if (event.type == KeyEventType.KeyUp) commit()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .semantics {
+                contentDescription = positionLabel
+                stateDescription = positionState
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                // For TalkBack, which moves the bar with an action instead of the keys.
+                if (durationSeconds > 0) {
+                    setProgress { target ->
+                        preview = null
+                        onSeek(target.coerceIn(0f, 1f) * durationSeconds)
+                        true
+                    }
+                }
+            },
+    ) {
+        // Tall enough for the focused track, so focus doesn't move the labels.
+        Box(Modifier.fillMaxWidth().height(16.dp), contentAlignment = Alignment.CenterStart) {
             Box(
                 Modifier
-                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.75f), accent))),
-            )
-            TvAudiobookChapterTicks(
-                chapters = chapterMarkers,
-                durationSeconds = durationSeconds,
-                modifier = Modifier.matchParentSize(),
-            )
+                    .fillMaxWidth()
+                    .height(trackHeight)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = if (isFocused) 0.28f else 0.16f)),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(fraction)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.75f), accent))),
+                )
+                TvAudiobookChapterTicks(
+                    chapters = chapterMarkers,
+                    durationSeconds = durationSeconds,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
         }
-        Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(positionLabel, style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = 0.62f))
-            Text(remainingLabel, style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = 0.62f))
+        Spacer(Modifier.height(11.dp))
+        // The bar's own label reads both times.
+        Row(
+            Modifier.fillMaxWidth().clearAndSetSemantics {},
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val timeLeft = AudiobookChapters.listeningTime(durationSeconds - shown, playbackSpeed)
+            val style = MaterialTheme.typography.titleSmall
+            val color = Color.White.copy(alpha = 0.62f)
+            Text(formatAudiobookTime(shown), style = style, color = color)
+            Text("-" + formatAudiobookTime(timeLeft), style = style, color = color)
         }
     }
 }
@@ -776,10 +884,11 @@ private fun TvAudiobookSecondaryControls(
     buttonHeight: Dp = 58.dp,
     buttonSpacing: Dp = 16.dp,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
+    // Wraps, as a long speed or translated labels can need more width than the row has.
+    FlowRow(
+        modifier = modifier.fillMaxWidth().focusGroup(),
         horizontalArrangement = Arrangement.spacedBy(buttonSpacing),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(buttonSpacing),
     ) {
         TvAudiobookPillButton(
             label = speedLabel,
@@ -847,7 +956,7 @@ private fun TvAudiobookAboutPanel(
             // Generous cap: a description fits the full-height panel; TV
             // can't D-pad-scroll an inner text box.
             maxLines = 30,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(16.dp))
         TvAudiobookOverlayRow(

@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -96,7 +97,8 @@ fun SeriesDetailContent(
     onEditionSelected: (String) -> Unit,
     onAudioSelected: (Int?) -> Unit,
     onSubtitleSelected: (Int?) -> Unit,
-    onPlayClick: () -> Unit,
+    /** Null while there is no episode to play: they are loading, failed to load, or there are none. */
+    onPlayClick: (() -> Unit)?,
     onPlayFromBeginning: (() -> Unit)? = null,
     resumeStoppedAtLabel: String? = null,
     /** Says what Play does, where that is not to play or resume here. */
@@ -126,6 +128,7 @@ fun SeriesDetailContent(
     onSeriesDownloadClick: (() -> Unit)? = null,
     onEpisodeDownloadClick: (() -> Unit)? = null,
     episodeDownloadState: DetailDownloadState = DetailDownloadState(),
+    downloadOffer: DetailDownloadOffer = DetailDownloadOffer.Available,
     /** Series-level roll-up across ALL seasons: isDownloaded when every episode
      *  is downloaded, progress = downloaded/total fraction while partial. */
     seriesDownloadState: DetailDownloadState = DetailDownloadState(),
@@ -289,6 +292,13 @@ fun SeriesDetailContent(
         }
     }
 
+    // Play waits for the episode a load is about to select. Picking a season drops a tap it kept.
+    // Where it already plays on a TV, Play opens the remote at once.
+    val awaitsEpisode = playLabel == null && selectedEpisode == null && (isLoadingEpisodes || episodes.isNotEmpty())
+    var seasonPicks by remember(detail.contentId) { mutableIntStateOf(0) }
+    // So does a failed load: it returns to the season before, whose episode nobody asked for.
+    val keptPlayKey = seasonPicks to (episodesLoadError != null)
+
     // A card's Play asks like the main one when its episode has a saved position.
     var cardResume by remember(detail.contentId) { mutableStateOf<CardResume?>(null) }
     val onCardPlayClick: (String, Double?) -> Unit = { contentId, position ->
@@ -297,7 +307,7 @@ fun SeriesDetailContent(
         val asks = if (isShownEpisode) onPlayFromBeginning != null else position != null
         when {
             asks -> cardResume = CardResume(contentId, position)
-            isShownEpisode -> onPlayClick()
+            isShownEpisode -> onPlayClick?.invoke()
             else -> onEpisodePlayClick(contentId, null)
         }
     }
@@ -311,7 +321,7 @@ fun SeriesDetailContent(
                 choice.position?.let(::formatResumeStoppedAt)
             },
             onResume = {
-                if (isShownEpisode) onPlayClick() else onEpisodePlayClick(choice.contentId, choice.position)
+                if (isShownEpisode) onPlayClick?.invoke() else onEpisodePlayClick(choice.contentId, choice.position)
             },
             onPlayFromBeginning = {
                 if (isShownEpisode && onPlayFromBeginning != null) {
@@ -337,6 +347,7 @@ fun SeriesDetailContent(
                     selectedSeasonNumber = selectedSeasonNumber,
                     modifier = Modifier.holdAnchor(heldFeedPosition),
                     onSeasonSelected = { number ->
+                        seasonPicks++
                         heldFeedPosition.hold(if (showsEpisodeDetails) HeroFeedItemKey else EpisodesFeedItemKey)
                         if (seasonPicker.season(number) != null) onUnavailableSeasonSelected(number) else onSeasonSelected(number)
                     },
@@ -449,17 +460,23 @@ fun SeriesDetailContent(
                 val markedRow = foldedAnchor ?: selectedEpisode
                 val episodeWatched = markedRow?.userData?.played == true
                 HeroActionStack(
-                    primaryLabel = playLabel ?: computePlayLabel(
-                        resources,
-                        detail,
-                        nextEpisodeLabel = selectedEpisode?.let {
-                            episodeNumberText(resources, it, detail.episodeLabels)
-                        } ?: nextEpisodeLabel,
-                        resumes = onPlayFromBeginning != null,
-                    ),
-                    // A season the library has none of has nothing to play,
-                    // and Play must not fall back to the series.
-                    onPlay = onPlayClick.takeIf { offersPlay },
+                    primaryLabel = if (awaitsEpisode) {
+                        stringResource(CommonR.string.detail_episodes_loading)
+                    } else {
+                        playLabel ?: computePlayLabel(
+                            resources,
+                            detail,
+                            nextEpisodeLabel = selectedEpisode?.let {
+                                episodeNumberText(resources, it, detail.episodeLabels)
+                            } ?: nextEpisodeLabel,
+                            resumes = onPlayFromBeginning != null,
+                        )
+                    },
+                    // A season the library has none of has nothing to play.
+                    onPlay = (onPlayClick ?: {}).takeIf { offersPlay },
+                    playEnabled = onPlayClick != null,
+                    isPlayLoading = awaitsEpisode,
+                    keptPlayKey = keptPlayKey,
                     onPlayFromBeginning = onPlayFromBeginning.takeIf { offersPlay },
                     resumeStoppedAtLabel = resumeStoppedAtLabel,
                     primaryProgress = primaryProgress,
@@ -551,7 +568,11 @@ fun SeriesDetailContent(
                         TitleMenuActions(detail, addToCollection, trailerFetch, onFindTrailers, dismiss)
                         ManageRow(MetadataTarget(detail.contentId, "series", detail.title), children, dismiss)
                     },
-                    downloadSlot = if (onSeriesDownloadClick != null || onEpisodeDownloadClick != null) {
+                    downloadSlot = if (downloadOffer == DetailDownloadOffer.Restricted) {
+                        { DownloadUnavailableButton() }
+                    } else if (
+                        onSeriesDownloadClick != null || onEpisodeDownloadClick != null || downloadOffer == DetailDownloadOffer.Loading
+                    ) {
                         {
                             var showDownloadMenu by remember { mutableStateOf(false) }
                             val downloadState = if (onEpisodeDownloadClick != null) {
@@ -565,7 +586,8 @@ fun SeriesDetailContent(
                                     progress = downloadState.progress,
                                     // A selected episode must never fall back to
                                     // downloading the whole series while it loads.
-                                    enabled = selectedEpisodeContentId == null || onEpisodeDownloadClick != null,
+                                    enabled = downloadOffer != DetailDownloadOffer.Loading &&
+                                        (selectedEpisodeContentId == null || onEpisodeDownloadClick != null),
                                     onClick = {
                                         val choices = listOfNotNull(
                                             onEpisodeDownloadClick,
