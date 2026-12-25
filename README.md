@@ -2,7 +2,7 @@
 
 An unofficial compatibility fork of [Silo Android](https://github.com/Silo-Server/silo-android), adapted for Zidoo media players. Connect to your existing [Silo server](https://github.com/Silo-Server/silo-server) and browse your library with the Android TV client, while using Zidoo's native video player for original-file direct playback.
 
-**[GitHub Releases](https://github.com/calebcall/silo-android/releases)** · [Zidoo setup, building and troubleshooting](docs/zidoo-native.md) · [Upstream project](https://github.com/Silo-Server/silo-android)
+**[GitHub Releases](https://github.com/calebcall/silo-android-zidoo/releases)** · [Zidoo setup, building and troubleshooting](docs/zidoo-native.md) · [Upstream project](https://github.com/Silo-Server/silo-android)
 
 This fork is independent and is not an official release from Silo Media or Zidoo. It does not replace the device firmware, require root, or need direct access to a NAS.
 
@@ -72,7 +72,7 @@ Android 7.0 and 7.1 (API 24/25) are supported on both phone and Android TV. The 
 
 ### Zidoo-compatible Android TV client
 
-Check this fork's [GitHub Releases](https://github.com/calebcall/silo-android/releases) for downloadable APKs. Choose the ARMv7 build for both hardware-tested devices, even if the device's processor is 64-bit capable: their installed Android application ABI is 32-bit.
+Check this fork's [GitHub Releases](https://github.com/calebcall/silo-android-zidoo/releases) for downloadable APKs. Choose the ARMv7 build for both hardware-tested devices, even if the device's processor is 64-bit capable: their installed Android application ABI is 32-bit.
 
 | APK | Use |
 |---|---|
@@ -269,7 +269,7 @@ On first launch, point the app at your Silo server URL, sign in, and pick a prof
 
 ## Contributing
 
-For problems specific to this Zidoo fork, use [this fork's issue tracker](https://github.com/calebcall/silo-android/issues). The following contribution guidance is retained from the upstream project.
+For problems specific to this Zidoo fork, use [this fork's issue tracker](https://github.com/calebcall/silo-android-zidoo/issues). The following contribution guidance is retained from the upstream project.
 
 We accept pull requests from maintainers and eligible contributors. Contributors
 need a previous pull request merged in a Silo repository or a maintainer’s
