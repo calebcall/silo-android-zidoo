@@ -18,11 +18,12 @@ fun ApiResult<*>.needsProfileReload(): Boolean =
 const val DEFAULT_CHILD_CONTENT_RATING = "PG"
 
 /**
- * The limits the profile forms set on any profile: its content-rating ceiling
- * and the libraries it may see. Follows the web editor, where these don't
- * depend on Child: Child only fills in kid-safe defaults (PG, and libraries
- * restricted so the manager picks at least one) for the limits the user hasn't
- * set yet in this form, and turning it off clears them.
+ * The limits the profile forms set on any profile: its content-rating ceiling,
+ * its advisory age, its playback quality and the libraries it may see. Follows
+ * the web editor, where these don't depend on Child: Child only fills in
+ * kid-safe defaults (PG, and libraries restricted so the manager picks at least
+ * one) for the limits the user hasn't set yet in this form, and turning it off
+ * clears them.
  *
  * That happens only the first time a form enters each mode. [otherMode], also
  * form state, holds the limits it left behind in the other one, so switching
@@ -40,6 +41,9 @@ const val DEFAULT_CHILD_CONTENT_RATING = "PG"
 data class ProfileAccessLimits(
     val isChild: Boolean = false,
     val maxContentRating: String? = null,
+    val maxAdvisoryAge: Int? = null,
+    val requireAdvisoryAge: Boolean = false,
+    val maxPlaybackQuality: String? = null,
     val libraryRestrictionsEnabled: Boolean = false,
     val allowedLibraryIds: Set<Int> = emptySet(),
     val ratingTouched: Boolean = false,
@@ -75,6 +79,17 @@ data class ProfileAccessLimits(
     fun withContentRating(rating: String?): ProfileAccessLimits =
         copy(maxContentRating = rating, ratingTouched = true)
 
+    /**
+     * A null [age] is no limit. The form keeps [requireAdvisoryAge] meanwhile, so
+     * choosing an age again brings it back; saving without an age clears both.
+     */
+    fun withMaxAdvisoryAge(age: Int?): ProfileAccessLimits = copy(maxAdvisoryAge = age)
+
+    fun withRequireAdvisoryAge(required: Boolean): ProfileAccessLimits = copy(requireAdvisoryAge = required)
+
+    /** A null [quality] is no limit. */
+    fun withMaxPlaybackQuality(quality: String?): ProfileAccessLimits = copy(maxPlaybackQuality = quality)
+
     fun withLibraryRestrictions(enabled: Boolean): ProfileAccessLimits =
         copy(libraryRestrictionsEnabled = enabled, librariesTouched = true)
 
@@ -105,6 +120,9 @@ data class ProfileAccessLimits(
         fun of(profile: Profile): ProfileAccessLimits = ProfileAccessLimits(
             isChild = profile.isChild,
             maxContentRating = profile.maxContentRating,
+            maxAdvisoryAge = profile.maxAdvisoryAge,
+            requireAdvisoryAge = profile.requireAdvisoryAge,
+            maxPlaybackQuality = profile.maxPlaybackQuality?.ifEmpty { null },
             libraryRestrictionsEnabled = profile.libraryRestrictionsEnabled,
             allowedLibraryIds = profile.allowedLibraryIds.orEmpty().toSet(),
             requestsAllowed = profile.requestsAllowed,
@@ -118,16 +136,24 @@ val CHOOSE_A_LIBRARY_TEXT: UiText = UiText.Key(SharedString.ProfileChooseLibrary
 /**
  * A new profile's access members. Create omits what it doesn't set.
  * `requests_allowed` goes only to a server that reports
- * [ProfilesResponse.requestsAllowedSupported]; older servers reject it.
+ * [ProfilesResponse.requestsAllowedSupported], and the advisory-age members only
+ * as [advisoryAgeSupport] allows; older servers reject them.
  */
 fun CreateProfileRequest.withAccessLimits(
     limits: ProfileAccessLimits,
     requestsAllowedSupported: Boolean = false,
+    advisoryAgeSupport: AdvisoryAgeSupport = AdvisoryAgeSupport.None,
 ): CreateProfileRequest {
     val restricted = limits.libraryRestrictionsEnabled
+    val advisoryAge = limits.maxAdvisoryAge.takeIf { advisoryAgeSupport != AdvisoryAgeSupport.None }
+    val requiresAge = advisoryAge != null && limits.requireAdvisoryAge &&
+        advisoryAgeSupport == AdvisoryAgeSupport.LimitAndRequire
     return copy(
         isChild = true.takeIf { limits.isChild },
         maxContentRating = limits.maxContentRating,
+        maxAdvisoryAge = advisoryAge,
+        requireAdvisoryAge = true.takeIf { requiresAge },
+        maxPlaybackQuality = limits.maxPlaybackQuality,
         libraryRestrictionsEnabled = true.takeIf { restricted },
         allowedLibraryIds = limits.allowedLibraryIds.sorted().takeIf { restricted },
         requestsAllowed = limits.requestsAllowed.takeIf { requestsAllowedSupported },
@@ -136,24 +162,34 @@ fun CreateProfileRequest.withAccessLimits(
 
 /**
  * An edited profile's access members. `is_child` is always sent. The rating
- * ceiling and the library allowlist are sent only when they differ from
- * [loaded], so a value this form can't show (a rating from another client's
- * list, a library since deleted) stays as stored.
+ * ceiling, the playback quality and the library allowlist are sent only when
+ * they differ from [loaded], so a value this form can't show (a rating from
+ * another client's list, a library since deleted) stays as stored.
  *
  * A changed allowlist keeps only [assignable] libraries when that list is
  * known, so a library deleted since the profile was saved doesn't fail the save.
  * `requests_allowed` is sent only when it differs from [loaded], so a save
  * from a form opened before someone else blocked the profile doesn't lift
  * the block, and never to a server that doesn't report
- * [ProfilesResponse.requestsAllowedSupported].
+ * [ProfilesResponse.requestsAllowedSupported]. The advisory-age members follow
+ * the same rule with [advisoryAgeSupport]. Removing the limit also turns off
+ * `require_advisory_age`, so it doesn't come back with the next limit.
  */
 fun UpdateProfileRequest.withAccessLimits(
     limits: ProfileAccessLimits,
     loaded: ProfileAccessLimits,
     assignable: Set<Int>? = null,
     requestsAllowedSupported: Boolean = false,
+    advisoryAgeSupport: AdvisoryAgeSupport = AdvisoryAgeSupport.None,
 ): UpdateProfileRequest {
     val ratingChanged = limits.maxContentRating != loaded.maxContentRating
+    val qualityChanged = limits.maxPlaybackQuality != loaded.maxPlaybackQuality
+    val ageChanged = advisoryAgeSupport != AdvisoryAgeSupport.None && limits.maxAdvisoryAge != loaded.maxAdvisoryAge
+    val requireAgeChanged = when {
+        advisoryAgeSupport != AdvisoryAgeSupport.LimitAndRequire -> false
+        limits.maxAdvisoryAge == null -> ageChanged
+        else -> limits.requireAdvisoryAge != loaded.requireAdvisoryAge
+    }
     val restrictionsChanged = limits.libraryRestrictionsEnabled != loaded.libraryRestrictionsEnabled
     val allowlistChanged = limits.allowlistChangedFrom(loaded)
     val allowlist = if (limits.libraryRestrictionsEnabled) {
@@ -165,6 +201,10 @@ fun UpdateProfileRequest.withAccessLimits(
         isChild = limits.isChild,
         // "" is the clearing form: the PATCH sends null.
         maxContentRating = if (ratingChanged) limits.maxContentRating ?: "" else null,
+        // 0 is the clearing form for the age.
+        maxAdvisoryAge = if (ageChanged) limits.maxAdvisoryAge ?: 0 else null,
+        requireAdvisoryAge = (limits.maxAdvisoryAge != null && limits.requireAdvisoryAge).takeIf { requireAgeChanged },
+        maxPlaybackQuality = if (qualityChanged) limits.maxPlaybackQuality ?: "" else null,
         libraryRestrictionsEnabled = limits.libraryRestrictionsEnabled.takeIf { restrictionsChanged },
         allowedLibraryIds = allowlist.takeIf { allowlistChanged },
         requestsAllowed = limits.requestsAllowed.takeIf {
@@ -193,19 +233,37 @@ private val CONTENT_RATING_OPTIONS = listOf(
     ProfileLimitOption("R", UiText.Key(SharedString.ProfileRatingR)),
 )
 
-/**
- * The ratings to offer, with an unrecognized [current] one last, so the picker
- * shows the stored value instead of saving over it.
- */
+/** The advisory-age limits the server takes; null is no limit. */
+val ADVISORY_AGE_OPTIONS: List<Int?> = listOf(null) + (1..21)
+
+fun advisoryAgeLabel(age: Int?): UiText =
+    if (age == null) UiText.Key(SharedString.ProfileNoLimit) else UiText.Number(age)
+
+/** The playback quality limits the server takes. */
+private val PLAYBACK_QUALITY_OPTIONS = listOf(
+    ProfileLimitOption(null, UiText.Key(SharedString.ProfileNoLimit)),
+    ProfileLimitOption("1080p", UiText.Raw("1080p")),
+    ProfileLimitOption("2160p", UiText.Raw("4K (2160p)")),
+)
+
 fun contentRatingOptions(current: String?): List<ProfileLimitOption> =
-    if (current == null || CONTENT_RATING_OPTIONS.any { it.value == current }) {
-        CONTENT_RATING_OPTIONS
-    } else {
-        CONTENT_RATING_OPTIONS + ProfileLimitOption(current, UiText.Raw(current))
-    }
+    CONTENT_RATING_OPTIONS.including(current)
+
+fun playbackQualityOptions(current: String?): List<ProfileLimitOption> =
+    PLAYBACK_QUALITY_OPTIONS.including(current)
+
+/**
+ * These options, with an unrecognized [current] one last, so the picker shows
+ * the stored value instead of saving over it.
+ */
+private fun List<ProfileLimitOption>.including(current: String?): List<ProfileLimitOption> =
+    if (current == null || any { it.value == current }) this else this + ProfileLimitOption(current, UiText.Raw(current))
 
 fun contentRatingLabel(rating: String?): UiText =
-    contentRatingOptions(rating).first { it.value == rating }.label
+    contentRatingOptions(rating).labelOf(rating)
+
+/** The label of the option for [value], which these options include. */
+fun List<ProfileLimitOption>.labelOf(value: String?): UiText = first { it.value == value }.label
 
 /** The line under the rating that says what the ceiling allows. */
 fun ratingCeilingCaption(ceiling: String?): UiText =

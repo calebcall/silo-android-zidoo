@@ -68,6 +68,7 @@ import org.siloserver.silo.model.server.ServerEntry
 @Composable
 fun AccountsScreen(
     onAddServer: () -> Unit,
+    onAddAccount: () -> Unit,
     onOpenAccount: (accountId: String) -> Unit,
     onSwitched: (ServerSwitchDestination) -> Unit,
     onBack: () -> Unit,
@@ -86,6 +87,11 @@ fun AccountsScreen(
         val destination = state.switchedTo ?: return@LaunchedEffect
         viewModel.onSwitchConsumed()
         onSwitched(destination)
+    }
+    LaunchedEffect(state.addsAccount) {
+        if (!state.addsAccount) return@LaunchedEffect
+        viewModel.onAddAccountConsumed()
+        onAddAccount()
     }
 
     SettingsPageScaffold(title = stringResource(CommonR.string.accounts_title), onBackClick = { if (!state.isWorking) onBack() }) {
@@ -145,10 +151,7 @@ fun AccountsScreen(
     }
 
     removeTarget?.let { target ->
-        val accounts = state.accountsOn(target.id)
-        val total = accounts.mapNotNull { state.downloads[it.localAccountId] }
-            .fold(DownloadSummary(0, 0L)) { sum, next -> DownloadSummary(sum.count + next.count, sum.totalBytes + next.totalBytes) }
-        val downloads = downloadsSentence(CommonR.string.accounts_remove_downloads, total)
+        val downloads = downloadsSentence(CommonR.string.accounts_remove_downloads, state.downloadsOn(target.id))
         val body = boldFormat(stringResource(CommonR.string.accounts_remove_body), target.displayName)
         SiloDialog(
             title = stringResource(CommonR.string.accounts_remove_title, target.displayName),

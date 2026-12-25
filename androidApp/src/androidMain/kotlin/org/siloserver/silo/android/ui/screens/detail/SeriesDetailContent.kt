@@ -55,8 +55,6 @@ import org.siloserver.silo.model.settings.EpisodeSpoilers
 import org.siloserver.silo.common.episodegaps.rememberEpisodeGapRail
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.platform.LocalDensity
 import org.siloserver.silo.common.ui.components.DeferImagePresentationWhileScrolling
 
 /**
@@ -126,9 +124,14 @@ fun SeriesDetailContent(
     onSimilarItemClick: (String) -> Unit,
     onPlayExtra: (ItemExtra) -> Unit = {},
     onSeriesDownloadClick: (() -> Unit)? = null,
+    /** Opens the monitoring options; null where the series can't be monitored. */
+    onMonitorClick: (() -> Unit)? = null,
+    /** The monitored series' status line; it draws nothing for any other series. */
+    monitorBanner: @Composable () -> Unit = {},
     onEpisodeDownloadClick: (() -> Unit)? = null,
     episodeDownloadState: DetailDownloadState = DetailDownloadState(),
     downloadOffer: DetailDownloadOffer = DetailDownloadOffer.Available,
+    episodeDownloadActions: DetailDownloadActions? = null,
     /** Series-level roll-up across ALL seasons: isDownloaded when every episode
      *  is downloaded, progress = downloaded/total fraction while partial. */
     seriesDownloadState: DetailDownloadState = DetailDownloadState(),
@@ -262,6 +265,12 @@ fun SeriesDetailContent(
                             value = if (audioTracks.isEmpty()) {
                                 stringResource(CommonR.string.detail_trackUnavailable)
                             } else formatAudioValueLabel(
+                                resources,
+                                audioTracks,
+                                selectedAudioIndex,
+                                selectedVersion?.effectiveAudioTrackIndex,
+                            ),
+                            pillValue = formatAudioPillValue(
                                 resources,
                                 audioTracks,
                                 selectedAudioIndex,
@@ -404,24 +413,34 @@ fun SeriesDetailContent(
         }
     }
 
-    // Feed the pinned header. Only the first item (the hero) matters: it is
-    // taller than the fade range, so once it has scrolled away the header is
-    // already fully settled.
-    val detailScroll = LocalDetailScrollState.current
-    if (detailScroll != null) {
-        val density = LocalDensity.current
-        LaunchedEffect(feedState, detailScroll, density) {
-            snapshotFlow {
-                if (feedState.firstVisibleItemIndex > 0) {
-                    HeaderSettledDp
-                } else {
-                    with(density) { feedState.firstVisibleItemScrollOffset.toDp().value }
-                }
-            }.collect { detailScroll.update(it) }
-        }
+    ReportDetailScroll(feedState)
+    val primaryLabel = if (awaitsEpisode) {
+        stringResource(CommonR.string.detail_episodes_loading)
+    } else {
+        playLabel ?: computePlayLabel(
+            resources,
+            detail,
+            nextEpisodeLabel = selectedEpisode?.let { episodeNumberText(resources, it, detail.episodeLabels) }
+                ?: nextEpisodeLabel,
+            resumes = onPlayFromBeginning != null,
+        )
     }
+    val playEnabled = onPlayClick != null || awaitsEpisode
+    val onPlay = rememberPlayTap(
+        contentId = selectedEpisodeContentId,
+        // A season the library has none of has nothing to play.
+        onPlay = (onPlayClick ?: {}).takeIf { offersPlay },
+        onPlayFromBeginning = onPlayFromBeginning.takeIf { offersPlay },
+        resumeStoppedAtLabel = resumeStoppedAtLabel,
+        enabled = onPlayClick != null,
+        isLoading = awaitsEpisode,
+        keptTapKey = detail.contentId to keptPlayKey,
+    )
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val isExpandedDetailLayout = maxWidth >= ExpandedDetailBreakpoint
+    val pageHeight = maxHeight
+    val isLandscape = usesLandscapeDetail(maxWidth, maxHeight)
+    if (isLandscape) PinnedPlay(label = primaryLabel, onPlay = onPlay, enabled = playEnabled)
     DetailPageSurface(
         backdropUrl = detail.backdropUrl,
         backdropThumbhash = detail.backdropThumbhash,
@@ -445,40 +464,29 @@ fun SeriesDetailContent(
                 dominantColor = dominantColor,
                 overviewText = detail.overview,
                 directorText = fixedSeriesCredit,
-                isCreditLoading = false,
                 translation = translation,
                 belowOverview = if (isExpandedDetailLayout) null else playbackSelector,
                 belowTitle = foldedAnchor?.let { anchor ->
                     { EpisodePartOfLink(anchor = anchor, onClick = { onEpisodeDetailClick(anchor.contentId) }) }
                 },
                 expandedBelowOverview = {
+                    // Above the episodes, so they are on the first screen with Play.
+                    // A phone on its side is too short for both, and keeps the episodes first.
+                    val pickersFirst = pageHeight >= LandscapeMinHeight
+                    if (!isLandscape && pickersFirst) playbackSelector()
                     episodeSection(true)
-                    playbackSelector()
+                    if (!isLandscape && !pickersFirst) playbackSelector()
                 },
+                landscapePageHeight = maxHeight.takeIf { isLandscape },
             ) {
                 // A folded episode has no watch state of its own: its video's row is marked, as in the rail.
                 val markedRow = foldedAnchor ?: selectedEpisode
                 val episodeWatched = markedRow?.userData?.played == true
                 HeroActionStack(
-                    primaryLabel = if (awaitsEpisode) {
-                        stringResource(CommonR.string.detail_episodes_loading)
-                    } else {
-                        playLabel ?: computePlayLabel(
-                            resources,
-                            detail,
-                            nextEpisodeLabel = selectedEpisode?.let {
-                                episodeNumberText(resources, it, detail.episodeLabels)
-                            } ?: nextEpisodeLabel,
-                            resumes = onPlayFromBeginning != null,
-                        )
-                    },
-                    // A season the library has none of has nothing to play.
-                    onPlay = (onPlayClick ?: {}).takeIf { offersPlay },
-                    playEnabled = onPlayClick != null,
-                    isPlayLoading = awaitsEpisode,
-                    keptPlayKey = keptPlayKey,
-                    onPlayFromBeginning = onPlayFromBeginning.takeIf { offersPlay },
-                    resumeStoppedAtLabel = resumeStoppedAtLabel,
+                    primaryLabel = primaryLabel,
+                    onPlay = onPlay,
+                    playEnabled = playEnabled,
+                    besidePlay = playbackSelector.takeIf { isLandscape },
                     primaryProgress = primaryProgress,
                     isFavorite = isFavorite,
                     isInWatchlist = isInWatchlist,
@@ -571,7 +579,8 @@ fun SeriesDetailContent(
                     downloadSlot = if (downloadOffer == DetailDownloadOffer.Restricted) {
                         { DownloadUnavailableButton() }
                     } else if (
-                        onSeriesDownloadClick != null || onEpisodeDownloadClick != null || downloadOffer == DetailDownloadOffer.Loading
+                        onSeriesDownloadClick != null || onEpisodeDownloadClick != null || onMonitorClick != null ||
+                        downloadOffer == DetailDownloadOffer.Loading
                     ) {
                         {
                             var showDownloadMenu by remember { mutableStateOf(false) }
@@ -582,8 +591,7 @@ fun SeriesDetailContent(
                             }
                             Box {
                                 DownloadCircleButton(
-                                    isDownloaded = downloadState.isDownloaded,
-                                    progress = downloadState.progress,
+                                    state = downloadState,
                                     // A selected episode must never fall back to
                                     // downloading the whole series while it loads.
                                     enabled = downloadOffer != DetailDownloadOffer.Loading &&
@@ -593,11 +601,15 @@ fun SeriesDetailContent(
                                             onEpisodeDownloadClick,
                                             downloadableSelectedSeason,
                                             onSeriesDownloadClick,
+                                            onMonitorClick,
                                         )
-                                        if (choices.size > 1) {
+                                        // A viewer who may not download any more still manages the episode that is here.
+                                        val managesEpisode = onEpisodeDownloadClick != null && episodeDownloadActions != null &&
+                                            episodeDownloadState.phase != DetailDownloadPhase.None
+                                        if (choices.size > 1 || managesEpisode) {
                                             showDownloadMenu = true
                                         } else {
-                                            (onEpisodeDownloadClick ?: onSeriesDownloadClick)?.invoke()
+                                            (onEpisodeDownloadClick ?: onSeriesDownloadClick ?: onMonitorClick)?.invoke()
                                         }
                                     },
                                 )
@@ -605,18 +617,19 @@ fun SeriesDetailContent(
                                     expanded = showDownloadMenu,
                                     onDismissRequest = { showDownloadMenu = false },
                                 ) {
-                                    if (onEpisodeDownloadClick != null) {
+                                    if (onEpisodeDownloadClick != null && episodeDownloadState.phase == DetailDownloadPhase.None) {
                                         SiloDropdownMenuItem(
-                                            text = { Text(stringResource(when {
-                                                episodeDownloadState.isDownloaded -> CommonR.string.detail_episodeDownloaded
-                                                episodeDownloadState.progress != null -> CommonR.string.detail_cancelEpisodeDownload
-                                                else -> CommonR.string.detail_downloadEpisode
-                                            })) },
-                                            enabled = !episodeDownloadState.isDownloaded,
+                                            text = { Text(stringResource(CommonR.string.detail_downloadEpisode)) },
                                             onClick = {
                                                 showDownloadMenu = false
                                                 onEpisodeDownloadClick()
                                             },
+                                        )
+                                    } else if (episodeDownloadActions != null) {
+                                        DownloadMenuItems(
+                                            phase = episodeDownloadState.phase,
+                                            actions = episodeDownloadActions,
+                                            dismiss = { showDownloadMenu = false },
                                         )
                                     }
                                     if (downloadableSelectedSeason != null && onSeasonDownloadClick != null) {
@@ -651,14 +664,25 @@ fun SeriesDetailContent(
                                             },
                                         )
                                     }
+                                    if (onMonitorClick != null) {
+                                        SiloDropdownMenuItem(
+                                            text = { Text(stringResource(CommonR.string.downloads_seriesSheet_monitor)) },
+                                            onClick = {
+                                                showDownloadMenu = false
+                                                onMonitorClick()
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
                     } else {
                         null
                     },
+                    downloadPhase = if (onEpisodeDownloadClick != null) episodeDownloadState.phase else seriesDownloadState.phase,
                 )
                 TrailerFetchStatusPill(trailerFetch)
+                monitorBanner()
             }
         }
 

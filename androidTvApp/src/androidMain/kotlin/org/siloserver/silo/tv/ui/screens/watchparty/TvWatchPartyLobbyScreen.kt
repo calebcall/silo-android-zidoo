@@ -38,6 +38,7 @@ import org.koin.core.parameter.parametersOf
 import org.siloserver.silo.common.R as CommonR
 import org.siloserver.silo.common.i18n.stringResourceWithNames
 import org.siloserver.silo.common.ui.components.rememberProfileServerUrl
+import org.siloserver.silo.common.watchparty.WatchPartyPreviews
 import org.siloserver.silo.common.watchparty.watchPartyNameList
 import org.siloserver.silo.model.watchtogether.ItemMemberState
 import org.siloserver.silo.model.watchtogether.MemberRole
@@ -79,7 +80,6 @@ fun TvWatchPartyLobbyScreen(
     /** Opened because the host stopped playback. */
     hostStopped: Boolean,
     onOpenPlayer: (WatchPartyDestination.Player) -> Unit,
-    onOpenDetail: (contentId: String) -> Unit,
     onEnded: () -> Unit,
     onLeft: () -> Unit,
     onBack: () -> Unit,
@@ -88,6 +88,7 @@ fun TvWatchPartyLobbyScreen(
         parameters = { parametersOf(roomId) },
     ),
     repository: WatchTogetherRepository = koinInject(),
+    previews: WatchPartyPreviews = koinInject(),
 ) {
     val state by viewModel.state.collectAsState()
     val destination by viewModel.destination.collectAsState()
@@ -316,7 +317,7 @@ fun TvWatchPartyLobbyScreen(
                     onVote = viewModel::vote,
                     onQueue = { suggestion ->
                         queuedCard = suggestion
-                        queue(viewModel, suggestion)
+                        queue(viewModel, previews, suggestion)
                     },
                     onSuggestionMenu = { suggestion ->
                         if (suggestionMenuRows(room, suggestion, state.features).isNotEmpty()) {
@@ -333,20 +334,16 @@ fun TvWatchPartyLobbyScreen(
         // Host-pick hosts stage their pick; everyone else suggests.
         val stages = purpose == PICK_SELECT && state.features?.stagedSelection == true
         TvWatchPartyPicker(
-            stages = stages,
+            mode = if (stages) TvPartyPickMode.Stage else TvPartyPickMode.Suggest,
             members = room.members,
             memberState = if (state.features?.memberState == true) viewModel::memberState else null,
             onPick = { item ->
                 pickerPurpose = null
-                TvWatchPartyPreviews.put(item)
+                previews.put(item)
                 if (stages) {
                     opener = PARTY_KEY_PRIMARY
                     viewModel.stage(item)
                 } else viewModel.suggest(item)
-            },
-            onOpenSeries = { contentId ->
-                pickerPurpose = null
-                onOpenDetail(contentId)
             },
             onDismiss = { pickerPurpose = null },
         )
@@ -412,7 +409,7 @@ fun TvWatchPartyLobbyScreen(
                             SuggestionMenuRow.StartThisOne -> viewModel.promote(menuSuggestion)
                             SuggestionMenuRow.Queue -> {
                                 opener = PARTY_KEY_PRIMARY
-                                queue(viewModel, menuSuggestion)
+                                queue(viewModel, previews, menuSuggestion)
                             }
                             SuggestionMenuRow.Remove -> viewModel.remove(menuSuggestion)
                         }
@@ -456,8 +453,8 @@ private const val PICK_SELECT = "select"
 private const val PICK_SUGGEST = "suggest"
 internal const val PARTY_KEY_BACK = "back"
 
-private fun queue(viewModel: WatchPartyLobbyViewModel, suggestion: Suggestion) {
-    TvWatchPartyPreviews.put(
+private fun queue(viewModel: WatchPartyLobbyViewModel, previews: WatchPartyPreviews, suggestion: Suggestion) {
+    previews.put(
         WatchPartyItem(
             contentId = suggestion.contentId,
             contentType = suggestion.contentType,

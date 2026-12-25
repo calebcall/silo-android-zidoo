@@ -198,10 +198,33 @@ class AndroidServerRegistry(
         persistAndApplyLocked(state.copy(accounts = state.accounts.map { if (it.localAccountId == accountId) updated else it }))
     }
 
-    override suspend fun remove(serverId: String) {
+    override suspend fun remove(serverId: String) = removeOnce(serverId, confirmed = {})
+
+    override suspend fun removeIfUnused(serverId: String): Boolean = try {
+        removeOnce(serverId, confirmed = { if (!isUnused(serverId)) throw ServerInUseException() })
+        true
+    } catch (_: ServerInUseException) {
+        false
+    }
+
+    private suspend fun isUnused(serverId: String): Boolean = mutex.withLock {
+        state.entries.any { it.id == serverId && !it.legacyDataUnclaimed } &&
+            state.accounts.none { it.serverId == serverId }
+    }
+
+    private class ServerInUseException : IllegalStateException("the server is in use")
+
+    /**
+     * [confirmed] runs inside the transition, before anyone is told of the
+     * removal, and stops it by throwing. A sign-in saves its account in a
+     * transition of its own ([commitAccountReplacement]), so what [confirmed]
+     * saw still holds when the server goes.
+     */
+    private suspend fun removeOnce(serverId: String, confirmed: suspend () -> Unit) {
         identityTransitions.changing(
             kind = IdentityTransitionKind.SERVER_REMOVE,
             target = {
+                confirmed()
                 IdentityTransitionTarget(
                     serverId = serverId,
                     affectsCurrentIdentity = _activeServerId.value == serverId,
@@ -376,6 +399,32 @@ class AndroidServerRegistry(
 
     /** Where [commitAccountReplacement] put the session: the account and its (possibly kept) profile. */
     internal data class AccountReplacement(val accountId: String, val profileId: String?)
+
+    /**
+     * Closes [profileId] on [accountId], active or not: the account stops
+     * remembering it and its PIN proof goes, in one commit, so a process that
+     * ends right after can't bring it back. Nothing changes when the account
+     * has another profile open. If the disk refuses the write, the profile is
+     * still closed for this process, and the next write tries again.
+     */
+    internal suspend fun commitProfileClose(serverId: String, accountId: String, profileId: String) {
+        mutex.withLock {
+            val account = state.accounts.firstOrNull { it.localAccountId == accountId && it.serverId == serverId } ?: return
+            val idKey = accountScopedKey(serverId, accountId, EncryptedTokenManagerImpl.KEY_PROFILE_ID)
+            if ((prefs.getString(idKey, null) ?: account.profileId) != profileId) return
+            val next = state.copy(
+                accounts = state.accounts.map { if (it.localAccountId == accountId) it.copy(profileId = null) else it },
+            )
+            val editor = prefs.edit()
+                .putString(KEY_REGISTRY_STATE, json.encodeToString(next))
+                .remove(idKey)
+                .remove(accountScopedKey(serverId, accountId, EncryptedTokenManagerImpl.KEY_PROFILE_TOKEN))
+            if (!commitEditor(editor)) {
+                android.util.Log.w("AndroidServerRegistry", "closing a profile was not saved yet")
+            }
+            applyStateLocked(next)
+        }
+    }
 
     /**
      * Ends [accountId]'s session. A sign-out ([expired] false) deletes the

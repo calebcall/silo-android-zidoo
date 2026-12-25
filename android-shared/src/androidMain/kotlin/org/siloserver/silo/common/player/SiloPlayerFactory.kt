@@ -58,10 +58,12 @@ import org.siloserver.silo.common.player.audio.HdmiSinkDtsSupport
 import org.siloserver.silo.common.player.audio.PassthroughSuppressingAudioSink
 import org.siloserver.silo.common.player.subtitle.OffsetSubtitleParserFactory
 import org.siloserver.silo.common.player.subtitle.PgsSupExtractor
+import org.siloserver.silo.common.player.subtitle.SecondarySubtitleLoader
 import org.siloserver.silo.common.player.subtitle.SidecarPlaybackFloor
 import org.siloserver.silo.common.player.subtitle.SidecarSubtitleMediaSource
 import org.siloserver.silo.common.player.subtitle.SubtitleFontBundleLoader
 import org.siloserver.silo.common.player.subtitle.SubtitleOffsetHolder
+import org.siloserver.silo.common.player.subtitle.fileUrl
 import org.siloserver.silo.common.player.subtitle.StreamingWebvttExtractor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -254,6 +256,12 @@ class SiloPlayerFactory(
 
     /** Whether the mounted subtitle is waiting for the fonts attached to its video. */
     val loadingSubtitleFonts: Flow<Boolean> = subtitleFonts.loading
+
+    /** Reads a second subtitle track the way the player reads a sidecar it mounts. */
+    val secondarySubtitleLoader = SecondarySubtitleLoader(sidecarDataSourceFactory) { row ->
+        val url = resolveSubtitleUrl(serverUrl, row.fileUrl.orEmpty())
+        SecondarySubtitleLoader.Source(url, subtitleManager.subtitleMimeType(row.codec, url))
+    }
 
     private val bufferPolicy = PlaybackBufferPolicy.forConditions(playbackBufferDeviceProfile())
     private val videoRanges = rangeFactory?.takeIf { bufferPolicy.canBufferParallelRanges() }?.invoke()
@@ -851,7 +859,10 @@ class SiloPlayerFactory(
         // existing callers compile unchanged; when provided, the OS surfaces
         // them on lock screen, Bluetooth devices, and Wear watchfaces. Mirrors
         // iOS's NowPlayingController (iosApp/Screens/Player/NowPlayingController.swift).
-        if (title != null || subtitle != null || artworkUrl != null || durationMs != null) {
+        val timelineOffsetExtras = timelineOffsetExtras((timelineOffsetSeconds * 1000).toLong())
+        if (title != null || subtitle != null || artworkUrl != null || durationMs != null ||
+            timelineOffsetExtras != null
+        ) {
             val metadataBuilder = androidx.media3.common.MediaMetadata.Builder()
             title?.let { metadataBuilder.setTitle(it) }
             subtitle?.let {
@@ -861,6 +872,7 @@ class SiloPlayerFactory(
             artworkUrl?.takeIf { it.isNotBlank() }
                 ?.let { metadataBuilder.setArtworkUri(android.net.Uri.parse(it)) }
             durationMs?.let { metadataBuilder.setDurationMs(it) }
+            timelineOffsetExtras?.let { metadataBuilder.setExtras(it) }
             builder.setMediaMetadata(metadataBuilder.build())
         }
 

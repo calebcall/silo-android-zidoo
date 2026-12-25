@@ -17,6 +17,7 @@ internal val SharedString.resId: Int
         SharedString.NetworkErrorDetail -> R.string.catalog_error_networkDetail
         SharedString.NetworkErrorUnknown -> R.string.catalog_error_networkUnknown
         SharedString.RequestTimeout -> R.string.catalog_error_timeout
+        SharedString.ServerErrorTryAgain -> R.string.error_internal_error
         SharedString.ServerUpdateRequired -> R.string.update_body
         SharedString.PasswordChangeRequired -> R.string.shell_error_temporaryPassword
         SharedString.PasswordChangeLead -> R.string.signIn_passwordChange_lead
@@ -38,6 +39,12 @@ internal val SharedString.resId: Int
         SharedString.ProfileRatingPg -> R.string.newProfile_rating_pg
         SharedString.ProfileRatingPg13 -> R.string.newProfile_rating_pg13
         SharedString.ProfileRatingR -> R.string.newProfile_rating_r
+        SharedString.ProfileNoLimit -> R.string.profiles_edit_noLimit
+        SharedString.AllowedTitlesFailed -> R.string.web_profiles_allowedTitles_titlesFailed
+        SharedString.AllowedCollectionsFailed -> R.string.web_profiles_allowedTitles_collectionsFailed
+        SharedString.AllowedTitlesSearchFailed -> R.string.web_profiles_allowedTitles_searchFailed
+        SharedString.AllowTitleFailed -> R.string.web_profiles_allowances_setTitleFailed
+        SharedString.AllowCollectionFailed -> R.string.web_profiles_allowances_setCollectionFailed
         SharedString.ProfileCeilingAny -> R.string.profiles_access_ceilingAny
         SharedString.ProfileCeiling -> R.string.profiles_access_ceiling
         SharedString.ProfileLibrariesFailed -> R.string.newProfile_librariesFailed

@@ -52,9 +52,13 @@ import androidx.tv.material3.Text
 import org.siloserver.silo.common.R as CommonR
 import org.siloserver.silo.common.i18n.text
 import org.siloserver.silo.model.personal.UserLibrary
+import org.siloserver.silo.model.profile.ADVISORY_AGE_OPTIONS
+import org.siloserver.silo.model.profile.AdvisoryAgeSupport
 import org.siloserver.silo.model.profile.AssignableLibraries
 import org.siloserver.silo.model.profile.ProfileAccessLimits
+import org.siloserver.silo.model.profile.advisoryAgeLabel
 import org.siloserver.silo.model.profile.contentRatingOptions
+import org.siloserver.silo.model.profile.playbackQualityOptions
 import org.siloserver.silo.model.profile.ratingCeilingCaption
 import org.siloserver.silo.tv.ui.components.TvDialogOption
 import org.siloserver.silo.tv.ui.components.TvHeroActionPill
@@ -63,6 +67,7 @@ import org.siloserver.silo.tv.ui.components.TvPillVariant
 import org.siloserver.silo.tv.ui.focus.claimFocusOrReport
 import org.siloserver.silo.tv.ui.shell.TvLibraryTabType
 import org.siloserver.silo.tv.ui.util.visibleOnTv
+import org.siloserver.silo.viewmodel.AllowancesEntry
 
 /**
  * D-pad links through the profile limits, which sit between the Child switch
@@ -74,11 +79,40 @@ internal class TvProfileAccessFocus(
     val child: FocusRequester,
     val submit: FocusRequester,
     val rating: FocusRequester,
+    val age: FocusRequester,
+    val requireAge: FocusRequester,
+    val quality: FocusRequester,
+    val allowances: FocusRequester,
     val restrict: FocusRequester,
     val rows: List<FocusRequester>,
+    val showsAge: Boolean,
+    val showsRequireAge: Boolean,
+    showsAllowances: Boolean,
 ) {
     val beforeSubmit: FocusRequester get() = rows.lastOrNull() ?: restrict
+
+    /** What is on screen from the Child switch to the libraries, top to bottom. */
+    private val column = listOfNotNull(
+        child,
+        rating,
+        age.takeIf { showsAge },
+        requireAge.takeIf { showsRequireAge },
+        quality,
+        allowances.takeIf { showsAllowances },
+        restrict,
+    )
+
+    fun above(limit: FocusRequester): FocusRequester = column[column.indexOf(limit) - 1]
+
+    fun below(limit: FocusRequester): FocusRequester = column[column.indexOf(limit) + 1]
 }
+
+/** Links a limit's row to the ones on screen above and below it. */
+private fun Modifier.limitFocus(focus: TvProfileAccessFocus, limit: FocusRequester): Modifier =
+    focusRequester(limit).focusProperties {
+        up = focus.above(limit)
+        down = focus.below(limit)
+    }
 
 /** Libraries the TV offers: book libraries stay off TV (AGENTS.md). */
 private fun AssignableLibraries.shownOnTv(): List<UserLibrary> =
@@ -87,11 +121,17 @@ private fun AssignableLibraries.shownOnTv(): List<UserLibrary> =
 @Composable
 internal fun rememberTvProfileAccessFocus(
     access: ProfileAccessLimits,
+    advisoryAgeSupport: AdvisoryAgeSupport,
+    allowances: AllowancesEntry,
     libraries: AssignableLibraries,
     childFocusRequester: FocusRequester,
     submitFocusRequester: FocusRequester,
 ): TvProfileAccessFocus {
     val rating = remember { FocusRequester() }
+    val age = remember { FocusRequester() }
+    val requireAge = remember { FocusRequester() }
+    val quality = remember { FocusRequester() }
+    val allowancesRow = remember { FocusRequester() }
     val restrict = remember { FocusRequester() }
     val rowCount = when {
         !access.libraryRestrictionsEnabled -> 0
@@ -99,19 +139,35 @@ internal fun rememberTvProfileAccessFocus(
         else -> libraries.shownOnTv().size
     }
     val rows = remember(rowCount) { List(rowCount) { FocusRequester() } }
-    return TvProfileAccessFocus(childFocusRequester, submitFocusRequester, rating, restrict, rows)
+    return TvProfileAccessFocus(
+        child = childFocusRequester,
+        submit = submitFocusRequester,
+        rating = rating,
+        age = age,
+        requireAge = requireAge,
+        quality = quality,
+        allowances = allowancesRow,
+        restrict = restrict,
+        rows = rows,
+        showsAge = advisoryAgeSupport != AdvisoryAgeSupport.None,
+        showsRequireAge = access.maxAdvisoryAge != null && advisoryAgeSupport == AdvisoryAgeSupport.LimitAndRequire,
+        showsAllowances = allowances != AllowancesEntry.Hidden,
+    )
 }
 
 private val PanelShape = RoundedCornerShape(16.dp)
 
 /**
  * A profile's limits on TV, in one panel under the Child switch: the rating
- * ceiling, then which libraries the profile sees. Shown for every profile, as on
- * the phone and the web; Child only fills in kid-safe defaults.
+ * ceiling, the advisory age, the playback quality, then which libraries the
+ * profile sees. Shown for every profile, as on the phone and the web; Child only
+ * fills in kid-safe defaults.
  */
 @Composable
 internal fun TvProfileAccessControls(
     access: ProfileAccessLimits,
+    advisoryAgeSupport: AdvisoryAgeSupport,
+    allowances: AllowancesEntry,
     libraries: AssignableLibraries,
     focus: TvProfileAccessFocus,
     callbacks: TvProfileFormCallbacks,
@@ -144,14 +200,56 @@ internal fun TvProfileAccessControls(
             selected = ratings.first { it.value == access.maxContentRating },
             optionLabel = { it.label.text() },
             onSelected = { callbacks.onContentRatingSelected(it.value) },
-            modifier = Modifier
-                .focusRequester(focus.rating)
-                .focusProperties {
-                    up = focus.child
-                    down = focus.restrict
-                },
+            modifier = Modifier.limitFocus(focus, focus.rating),
         )
         TvPanelHint(ratingCeilingCaption(access.maxContentRating).text(), Modifier.padding(top = 10.dp))
+
+        if (focus.showsAge) {
+            TvProfileChoiceRow(
+                title = stringResource(CommonR.string.profiles_edit_age),
+                options = ADVISORY_AGE_OPTIONS,
+                selected = access.maxAdvisoryAge,
+                optionLabel = { advisoryAgeLabel(it).text() },
+                onSelected = callbacks.onMaxAdvisoryAgeSelected,
+                modifier = Modifier.padding(top = 14.dp).limitFocus(focus, focus.age),
+            )
+        }
+        if (focus.showsRequireAge) {
+            TvSwitchRow(
+                title = stringResource(CommonR.string.profiles_edit_requireAge),
+                isOn = access.requireAdvisoryAge,
+                onToggle = { callbacks.onRequireAdvisoryAgeToggled(!access.requireAdvisoryAge) },
+                modifier = Modifier.padding(top = 6.dp).limitFocus(focus, focus.requireAge),
+            )
+        }
+
+        val qualities = playbackQualityOptions(access.maxPlaybackQuality)
+        TvProfileChoiceRow(
+            title = stringResource(CommonR.string.profiles_edit_quality),
+            options = qualities,
+            selected = qualities.first { it.value == access.maxPlaybackQuality },
+            optionLabel = { it.label.text() },
+            onSelected = { callbacks.onMaxPlaybackQualitySelected(it.value) },
+            modifier = Modifier.padding(top = 14.dp).limitFocus(focus, focus.quality),
+        )
+
+        if (allowances != AllowancesEntry.Hidden) {
+            if (allowances != AllowancesEntry.Available) {
+                TvPanelHint(stringResource(CommonR.string.profiles_edit_allowancesError), Modifier.padding(top = 14.dp))
+            }
+            // One row in every state, so it keeps its focus when a retry succeeds.
+            TvProfileRow(
+                title = stringResource(
+                    when (allowances) {
+                        AllowancesEntry.Failed -> CommonR.string.profiles_access_retry
+                        AllowancesEntry.Retrying -> CommonR.string.profiles_access_retrying
+                        else -> CommonR.string.web_profiles_allowedTitles_heading
+                    },
+                ),
+                onClick = if (allowances == AllowancesEntry.Available) callbacks.onOpenAllowances else callbacks.onCheckAllowances,
+                modifier = Modifier.padding(top = 14.dp).limitFocus(focus, focus.allowances),
+            )
+        }
 
         Box(
             modifier = Modifier
@@ -231,7 +329,6 @@ internal fun TvProfileAccessControls(
 }
 
 /** A limit with its current choice. Selecting it opens the choices over the form. */
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun <T> TvProfileChoiceRow(
     title: String,
@@ -242,9 +339,38 @@ private fun <T> TvProfileChoiceRow(
     modifier: Modifier = Modifier,
 ) {
     var choosing by remember { mutableStateOf(false) }
+    TvProfileRow(title = title, value = optionLabel(selected), onClick = { choosing = true }, modifier = modifier)
+    if (choosing) {
+        TvOptionDialog(
+            title = title,
+            options = options.mapIndexed { index, option ->
+                TvDialogOption(
+                    key = index.toString(),
+                    title = optionLabel(option),
+                    selected = option == selected,
+                    onClick = {
+                        choosing = false
+                        onSelected(option)
+                    },
+                )
+            },
+            onDismiss = { choosing = false },
+        )
+    }
+}
+
+/** A row that leads somewhere, with its current [value] when it has one. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvProfileRow(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    value: String? = null,
+) {
     val shape = RoundedCornerShape(12.dp)
     Surface(
-        onClick = { choosing = true },
+        onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.White.copy(alpha = 0.06f),
@@ -273,13 +399,15 @@ private fun <T> TvProfileChoiceRow(
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = optionLabel(selected),
-                fontSize = 18.sp,
-                lineHeight = 22.sp,
-                color = Color.White.copy(alpha = 0.72f),
-                maxLines = 1,
-            )
+            if (value != null) {
+                Text(
+                    text = value,
+                    fontSize = 18.sp,
+                    lineHeight = 22.sp,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                )
+            }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
@@ -287,23 +415,6 @@ private fun <T> TvProfileChoiceRow(
                 modifier = Modifier.size(22.dp),
             )
         }
-    }
-    if (choosing) {
-        TvOptionDialog(
-            title = title,
-            options = options.mapIndexed { index, option ->
-                TvDialogOption(
-                    key = index.toString(),
-                    title = optionLabel(option),
-                    selected = option == selected,
-                    onClick = {
-                        choosing = false
-                        onSelected(option)
-                    },
-                )
-            },
-            onDismiss = { choosing = false },
-        )
     }
 }
 
@@ -332,7 +443,7 @@ private fun TvLibraryModeSwitch(
                     .weight(1f)
                     .then(if (selected) Modifier.focusRequester(focus.restrict) else Modifier)
                     .focusProperties {
-                        up = focus.rating
+                        up = focus.above(focus.restrict)
                         down = focus.rows.firstOrNull() ?: focus.submit
                     },
             )

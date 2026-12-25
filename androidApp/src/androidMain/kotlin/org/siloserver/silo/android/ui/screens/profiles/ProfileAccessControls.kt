@@ -41,27 +41,41 @@ import org.siloserver.silo.android.ui.screens.libraries.libraryIcon
 import org.siloserver.silo.common.R as CommonR
 import org.siloserver.silo.common.i18n.text
 import org.siloserver.silo.model.personal.UserLibrary
+import org.siloserver.silo.model.profile.ADVISORY_AGE_OPTIONS
+import org.siloserver.silo.model.profile.AdvisoryAgeSupport
 import org.siloserver.silo.model.profile.AssignableLibraries
 import org.siloserver.silo.model.profile.ProfileAccessLimits
+import org.siloserver.silo.model.profile.advisoryAgeLabel
 import org.siloserver.silo.model.profile.contentRatingLabel
 import org.siloserver.silo.model.profile.contentRatingOptions
+import org.siloserver.silo.model.profile.labelOf
+import org.siloserver.silo.model.profile.playbackQualityOptions
 import org.siloserver.silo.model.profile.ratingCeilingCaption
+import org.siloserver.silo.viewmodel.AllowancesEntry
 
 private val PanelShape = RoundedCornerShape(16.dp)
 
 /**
  * A profile's limits, in one panel under the Child switch: the rating ceiling,
- * then which libraries the profile sees. Shown for every profile,
+ * the advisory age, the playback quality, then which libraries the profile sees. Shown for every profile,
  * as in the web editor; Child only fills in kid-safe defaults.
  */
 @Composable
 internal fun ProfileAccessControls(
     access: ProfileAccessLimits,
+    advisoryAgeSupport: AdvisoryAgeSupport,
     libraries: AssignableLibraries,
     onContentRatingSelected: (String?) -> Unit,
+    onMaxAdvisoryAgeSelected: (Int?) -> Unit,
+    onRequireAdvisoryAgeToggled: (Boolean) -> Unit,
+    onMaxPlaybackQualitySelected: (String?) -> Unit,
     onLibraryRestrictionsToggled: (Boolean) -> Unit,
     onLibraryToggled: (Int, Boolean) -> Unit,
     onRetryLibraries: () -> Unit,
+    allowances: AllowancesEntry = AllowancesEntry.Hidden,
+    canOpenAllowances: Boolean = true,
+    onOpenAllowances: () -> Unit = {},
+    onCheckAllowances: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -80,6 +94,50 @@ internal fun ProfileAccessControls(
         )
         Spacer(modifier = Modifier.height(10.dp))
         HintText(ratingCeilingCaption(access.maxContentRating).text())
+
+        if (advisoryAgeSupport != AdvisoryAgeSupport.None) {
+            Spacer(modifier = Modifier.height(16.dp))
+            DropdownField(
+                label = stringResource(CommonR.string.profiles_edit_age),
+                selected = advisoryAgeLabel(access.maxAdvisoryAge).text(),
+                options = ADVISORY_AGE_OPTIONS,
+                optionLabel = { advisoryAgeLabel(it).text() },
+                onSelected = onMaxAdvisoryAgeSelected,
+            )
+            if (access.maxAdvisoryAge != null && advisoryAgeSupport == AdvisoryAgeSupport.LimitAndRequire) {
+                Spacer(modifier = Modifier.height(8.dp))
+                SwitchRow(
+                    label = stringResource(CommonR.string.profiles_edit_requireAge),
+                    checked = access.requireAdvisoryAge,
+                    onCheckedChange = onRequireAdvisoryAgeToggled,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        val qualities = playbackQualityOptions(access.maxPlaybackQuality)
+        DropdownField(
+            label = stringResource(CommonR.string.profiles_edit_quality),
+            selected = qualities.labelOf(access.maxPlaybackQuality).text(),
+            options = qualities,
+            optionLabel = { it.label.text() },
+            onSelected = { onMaxPlaybackQualitySelected(it.value) },
+        )
+
+        when (allowances) {
+            AllowancesEntry.Hidden -> Unit
+
+            AllowancesEntry.Available -> TextButton(onClick = onOpenAllowances, enabled = canOpenAllowances) {
+                Text(stringResource(CommonR.string.web_profiles_allowedTitles_heading), color = AuthColors.Primary)
+            }
+
+            AllowancesEntry.Failed, AllowancesEntry.Retrying -> Row(verticalAlignment = Alignment.CenterVertically) {
+                HintText(stringResource(CommonR.string.profiles_edit_allowancesError), Modifier.weight(1f))
+                TextButton(onClick = onCheckAllowances, enabled = allowances == AllowancesEntry.Failed) {
+                    Text(stringResource(CommonR.string.profiles_access_retry), color = AuthColors.Primary)
+                }
+            }
+        }
 
         HorizontalDivider(
             color = AuthColors.FieldBorder,

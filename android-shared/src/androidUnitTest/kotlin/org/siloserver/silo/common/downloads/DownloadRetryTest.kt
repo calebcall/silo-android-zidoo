@@ -38,6 +38,7 @@ import org.siloserver.silo.common.settings.PlayerSettingsStore
 import org.siloserver.silo.model.download.DownloadRecord
 import org.siloserver.silo.model.download.DownloadRequest
 import org.siloserver.silo.model.download.DownloadSidecar
+import org.siloserver.silo.model.server.AccountEntry
 import org.siloserver.silo.network.ApiResult
 import org.siloserver.silo.network.AuthScopeSnapshot
 import org.siloserver.silo.network.DefaultIdentityTransitionBarrier
@@ -98,6 +99,7 @@ class DownloadRetryTest {
             serverRegistry = object : ServerRegistry by notFaked<ServerRegistry>() {
                 override val activeServerId = MutableStateFlow<String?>(SCOPE.serverId)
                 override val activeAccountId = MutableStateFlow<String?>(SCOPE.accountId)
+                override val accounts = MutableStateFlow(emptyList<AccountEntry>())
             },
             profileRepository = object : ProfileRepository(ProfileApi(http, ApiV2Gate.Unrestricted), TokenManagerImpl()) {
                 override suspend fun getActiveProfileId() = login.profile
@@ -236,6 +238,19 @@ class DownloadRetryTest {
         assertEquals(emptyList(), server.deleted)
         assertEquals("old", saved().record.id)
         assertEquals("completed", saved().record.status)
+    }
+
+    @Test
+    fun `removing a failed download keeps the one that took its place`() = runBlocking {
+        save(record("old", "failed"))
+        val file = files.prepareWrite(SCOPE.serverId, SCOPE.accountId, SCOPE.profileId, FILE, fileName = "Movie.mkv")
+        file.openOutputStream().use { it.write(ByteArray(100)) }
+        save(record("new", "completed"), localUri = files.completeWrite(file.uriString), failure = null)
+
+        assertIs<ApiResult.Success<Unit>>(enqueuer.delete("old", FILE, SCOPE))
+
+        assertEquals("new", saved().record.id)
+        assertEquals(100, files.totalBytesUsed())
     }
 
     /** An unfinished file of [bytes], which take no room on the disk that runs this. */

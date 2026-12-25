@@ -16,10 +16,12 @@ import org.siloserver.silo.common.data.db.SiloDatabase
 import org.siloserver.silo.common.downloads.DownloadEnqueuer
 import org.siloserver.silo.common.downloads.DownloadMetadataStore
 import org.siloserver.silo.common.downloads.DownloadStorage
-import org.siloserver.silo.common.downloads.DownloadSubscriptionEvaluatorFactory
+import org.siloserver.silo.common.downloads.DownloadWaitReasons
 import org.siloserver.silo.common.downloads.LegacyDownloadImporter
-import org.siloserver.silo.common.settings.EpisodeSpoilerState
-import org.siloserver.silo.common.settings.EpisodeSpoilerStore
+import org.siloserver.silo.common.downloads.RevokedDownloadCleanup
+import org.siloserver.silo.common.downloads.SeriesMonitorOverview
+import org.siloserver.silo.common.downloads.SeriesMonitors
+import org.siloserver.silo.common.downloads.WatchedEpisodeFiles
 import org.siloserver.silo.common.settings.PlayerSettingsStore
 import org.siloserver.silo.model.download.DownloadMediaType
 import org.siloserver.silo.model.download.DownloadRecord
@@ -28,21 +30,29 @@ import org.siloserver.silo.model.download.DownloadStatus
 import org.siloserver.silo.model.download.DownloadsListResponse
 import org.siloserver.silo.network.ApiResult
 import org.siloserver.silo.network.AuthScopeSnapshot
+import org.siloserver.silo.network.DefaultIdentityTransitionBarrier
 import org.siloserver.silo.network.DeviceMetadataProvider
+import org.siloserver.silo.network.DurableLoginAuthority
+import org.siloserver.silo.network.DurableLoginAuthorityProvider
 import org.siloserver.silo.network.ServerRegistry
 import org.siloserver.silo.network.SiloDeviceMetadata
 import org.siloserver.silo.network.TokenManagerImpl
 import org.siloserver.silo.network.api.CatalogApi
+import org.siloserver.silo.network.api.DefaultCalendarApi
 import org.siloserver.silo.network.api.DownloadsApi
 import org.siloserver.silo.network.api.ProfileApi
 import org.siloserver.silo.network.apiv2.ApiV2Gate
 import org.siloserver.silo.network.apiv2.DownloadCreationV2Api
+import org.siloserver.silo.network.apiv2.DownloadMonitorV2Api
 import org.siloserver.silo.network.apiv2.DownloadRegistryV2Api
+import org.siloserver.silo.network.apiv2.WatchProgressV2Api
+import org.siloserver.silo.repository.CalendarRepository
 import org.siloserver.silo.repository.CatalogRepository
-import org.siloserver.silo.repository.DownloadSubscriptionRepository
 import org.siloserver.silo.repository.DownloadsRepository
 import org.siloserver.silo.repository.ProfileRepository
+import org.siloserver.silo.repository.port.LocalContentState
 import org.siloserver.silo.repository.port.NoOpUserItemStatePort
+import org.siloserver.silo.repository.port.UserItemStatePort
 import java.io.IOException
 import java.lang.reflect.Proxy
 
@@ -54,8 +64,8 @@ internal class DownloadsPageFixture(
     private val tmp: TemporaryFolder,
     val repository: DownloadsRepository = DownloadsRepository(OfflineDownloadsApi),
     private val activeProfile: () -> String = { PROFILE },
-    /** Runs when the page reads its monitored series, between its first read of the saved downloads and sharing them. */
-    private val onReadSubscriptions: () -> Unit = {},
+    /** Runs when the page reads what was watched, between its first read of the saved downloads and sharing them. */
+    private val onReadWatched: () -> Unit = {},
 ) {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val db = Room.inMemoryDatabaseBuilder(context, SiloDatabase::class.java).allowMainThreadQueries().build()
@@ -87,18 +97,39 @@ internal class DownloadsPageFixture(
     fun isSaved(download: DownloadSidecar): Boolean = storage.exists(SERVER, ACCOUNT, PROFILE, download.record.mediaFileId) &&
         runBlocking { metadata.readSidecar(SERVER, ACCOUNT, PROFILE, download.record.mediaFileId) } != null
 
-    fun viewModel(): DownloadsViewModel {
-        val client = HttpClient(offline())
-        val servers = idle<ServerRegistry>(
-            "getActiveServerId" to MutableStateFlow(SERVER),
-            "getActiveAccountId" to MutableStateFlow(ACCOUNT),
+    private val client = HttpClient(offline())
+    val servers = idle<ServerRegistry>(
+        "getActiveServerId" to MutableStateFlow(SERVER),
+        "getActiveAccountId" to MutableStateFlow(ACCOUNT),
+        "getActiveEntry" to MutableStateFlow(null),
+    )
+    private val catalog = CatalogRepository(CatalogApi(client))
+    private val settings = idle<PlayerSettingsStore>()
+    private val profiles = object : ProfileRepository(ProfileApi(client, ApiV2Gate.Unrestricted), TokenManagerImpl()) {
+        override suspend fun getActiveProfileId() = activeProfile()
+    }
+    private val enqueuer = DownloadEnqueuer(context, repository, servers, profiles, settings, catalog, storage, metadata)
+
+    /** The page's monitored series, of which there are none. */
+    fun monitoredSeries(): MonitoredSeriesViewModel {
+        val monitors = SeriesMonitors(
+            api = DownloadMonitorV2Api(client, TokenManagerImpl(), NoDevice, ApiV2Gate.Unrestricted),
+            db = db, downloads = repository, metadata = metadata, enqueuer = enqueuer, catalog = catalog, settings = settings, registry = servers,
+            watched = WatchedEpisodeFiles(db, metadata, storage), localCopies = RevokedDownloadCleanup(context, storage, metadata),
+            authorities = object : DurableLoginAuthorityProvider {
+                override suspend fun snapshotDurableLoginAuthority(): DurableLoginAuthority? = null
+            },
+            transitions = DefaultIdentityTransitionBarrier(),
+            isMetered = { false }, onEpisodesQueued = { _, _ -> }, requestSync = {},
         )
-        val profiles = object : ProfileRepository(ProfileApi(client, ApiV2Gate.Unrestricted), TokenManagerImpl()) {
-            override suspend fun getActiveProfileId() = activeProfile()
-        }
-        val catalog = CatalogRepository(CatalogApi(client))
-        val settings = idle<PlayerSettingsStore>()
-        val enqueuer = DownloadEnqueuer(context, repository, servers, profiles, settings, catalog, storage, metadata)
+        val waits = DownloadWaitReasons.create(context)
+        return MonitoredSeriesViewModel(
+            monitors,
+            SeriesMonitorOverview(monitors, db, repository, waits, CalendarRepository(DefaultCalendarApi(client, TokenManagerImpl(), ApiV2Gate.Unrestricted)), catalog, servers),
+        )
+    }
+
+    fun viewModel(): DownloadsViewModel {
         return DownloadsViewModel(
             repository = repository,
             storage = storage,
@@ -107,14 +138,15 @@ internal class DownloadsPageFixture(
             profileRepository = profiles,
             downloadEnqueuer = enqueuer,
             legacyImporter = LegacyDownloadImporter(tmp.newFolder(), db),
-            subscriptionRepository = idle<DownloadSubscriptionRepository>(
-                "all" to { onReadSubscriptions(); emptyList<Any>() },
-            ),
-            subscriptionEvaluatorFactory = DownloadSubscriptionEvaluatorFactory(catalog, metadata, enqueuer),
-            userItemStatePort = NoOpUserItemStatePort,
+            userItemStatePort = object : UserItemStatePort by NoOpUserItemStatePort {
+                override suspend fun localContentStates(contentIds: List<String>): Map<String, LocalContentState> {
+                    onReadWatched()
+                    return emptyMap()
+                }
+            },
             playerSettingsStore = settings,
             catalogRepository = catalog,
-            episodeSpoilerStore = idle<EpisodeSpoilerStore>("getState" to MutableStateFlow(EpisodeSpoilerState())),
+            watchProgress = WatchProgressV2Api(client, TokenManagerImpl(), ApiV2Gate.Unrestricted),
         )
     }
 

@@ -13,6 +13,7 @@ import org.siloserver.silo.model.navigation.isAudiobookLikeLibraryType
 import org.siloserver.silo.model.navigation.mobileMediaModeCapabilities
 import org.siloserver.silo.model.personal.UserLibrary
 import org.siloserver.silo.network.ApiResult
+import org.siloserver.silo.network.isExpiredCursor
 import org.siloserver.silo.network.apiv2.CatalogContinuationV2
 import org.siloserver.silo.repository.CatalogRepository
 import org.siloserver.silo.repository.searchPeopleForQuery
@@ -22,12 +23,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import org.siloserver.silo.repository.BOX_SET_SEARCH_GRACE_MILLIS
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import androidx.annotation.StringRes
@@ -78,17 +81,24 @@ enum class MobileSearchMediaType(
     }
 }
 
-/** The server takes one type by name; several go as rules, any of which may match. */
-private val MobileSearchMediaType.queryGroups: List<CatalogQueryGroup>
-    get() = if (types.size < 2) {
-        emptyList()
-    } else {
-        listOf(CatalogQueryGroup(match = "any", rules = types.map { CatalogQueryRule("type", "is", it) }))
-    }
+/**
+ * The rules that narrow a search beyond one named type. Several types go as
+ * rules, any of which may match. With audiobooks hidden, All leaves just them
+ * out, so episodes, ebooks and manga are still found.
+ */
+private fun MobileSearchMediaType.queryGroups(showAudiobooks: Boolean): List<CatalogQueryGroup> = when {
+    types.size > 1 -> listOf(CatalogQueryGroup(match = "any", rules = types.map { CatalogQueryRule("type", "is", it) }))
+    types.isEmpty() && !showAudiobooks -> listOf(CatalogQueryGroup(rules = listOf(CatalogQueryRule("type", "is_not", "audiobook"))))
+    else -> emptyList()
+}
 
-/** People-search scopes for each filter: audiobook people are authors and narrators. */
-internal val MobileSearchMediaType.peopleMediaScopes: List<String?>
-    get() = types.ifEmpty { listOf(null) }
+/**
+ * People-search scopes for each filter: audiobook people are authors and
+ * narrators, so hiding audiobooks searches the other types by name. "video" is
+ * movies and series only; "episode" keeps guest stars.
+ */
+internal fun MobileSearchMediaType.peopleMediaScopes(showAudiobooks: Boolean): List<String?> =
+    types.ifEmpty { if (showAudiobooks) listOf(null) else listOf("video", "episode", "ebook", "manga") }
 
 /** Box sets are movies; filters without movies leave them out. */
 internal val MobileSearchMediaType.includesBoxSets: Boolean
@@ -100,7 +110,9 @@ internal val MobileSearchMediaType.includesBoxSets: Boolean
 data class SearchUiState(
     val query: String = "",
     val mediaType: MobileSearchMediaType = MobileSearchMediaType.All,
+    /** The filters this profile's libraries can answer; see [offeredMediaTypes]. */
     val availableMediaTypes: List<MobileSearchMediaType> = MobileSearchMediaType.entries.toList(),
+    val showAudiobooks: Boolean = true,
     val isSearching: Boolean = false,
     val results: List<BrowseItem> = emptyList(),
     /** Box sets matching the query, shown first, ahead of the movies themselves. */
@@ -114,8 +126,13 @@ data class SearchUiState(
     val totalExact: Boolean = false,
     val searchDiagnostics: org.siloserver.silo.network.apiv2.CatalogSearchDiagnosticsV2? = null,
     val error: UiText? = null,
+    /** A later page failed; the results stay and paging can be retried. */
+    val loadMoreError: UiText? = null,
     val hasSearched: Boolean = false,
-)
+) {
+    val offeredMediaTypes: List<MobileSearchMediaType>
+        get() = if (showAudiobooks) availableMediaTypes else availableMediaTypes - MobileSearchMediaType.Audiobooks
+}
 
 /**
  * ViewModel for the search screen.
@@ -126,6 +143,7 @@ data class SearchUiState(
 @OptIn(FlowPreview::class)
 class SearchViewModel(
     private val catalogRepository: CatalogRepository,
+    showAudiobooks: Flow<Boolean> = flowOf(true),
 ) : ViewModel() {
     /** Access changes this ViewModel has applied, kept while its screen is away. */
     val accessChanges = org.siloserver.silo.network.AccessChangeCursor()
@@ -157,6 +175,7 @@ class SearchViewModel(
     private var pendingVoiceQuery: String? = null
 
     init {
+        viewModelScope.launch { showAudiobooks.distinctUntilChanged().collect(::onShowAudiobooksChanged) }
         // Debounce search queries
         viewModelScope.launch {
             _queryFlow
@@ -180,6 +199,7 @@ class SearchViewModel(
                                 total = 0,
                                 isSearching = false,
                                 error = null,
+                                loadMoreError = null,
                                 hasSearched = false,
                             )
                         }
@@ -241,6 +261,7 @@ class SearchViewModel(
                 hasMore = false,
                 total = 0,
                 error = null,
+                loadMoreError = null,
                 hasSearched = false,
             )
         }
@@ -257,22 +278,30 @@ class SearchViewModel(
     }
 
     fun setAvailableMediaTypes(types: List<MobileSearchMediaType>) {
-        val current = _uiState.value
-        val nextMediaType = current.mediaType.takeIf { it in types } ?: MobileSearchMediaType.All
-        _uiState.update {
-            it.copy(
-                availableMediaTypes = types,
-                mediaType = nextMediaType,
-            )
-        }
-        if (nextMediaType != current.mediaType && current.query.isNotBlank()) {
-            viewModelScope.launch { performSearch(current.query, reset = true) }
-        }
+        val previous = _uiState.value.mediaType
+        _uiState.update { it.copy(availableMediaTypes = types).withOfferedMediaType() }
+        if (_uiState.value.mediaType != previous) searchAgain()
+    }
+
+    /** Show Audiobooks changes what every search but a narrower one may find. */
+    private fun onShowAudiobooksChanged(show: Boolean) {
+        val previous = _uiState.value
+        if (show == previous.showAudiobooks) return
+        _uiState.update { it.copy(showAudiobooks = show).withOfferedMediaType() }
+        if (previous.mediaType in setOf(MobileSearchMediaType.All, MobileSearchMediaType.Audiobooks)) searchAgain()
+    }
+
+    private fun SearchUiState.withOfferedMediaType() =
+        if (mediaType in offeredMediaTypes) this else copy(mediaType = MobileSearchMediaType.All)
+
+    private fun searchAgain() {
+        val query = _uiState.value.query
+        if (query.isNotBlank()) viewModelScope.launch { performSearch(query, reset = true) }
     }
 
     fun onMediaTypeChanged(mediaType: MobileSearchMediaType) {
         val current = _uiState.value
-        if (mediaType == current.mediaType || mediaType !in current.availableMediaTypes) return
+        if (mediaType == current.mediaType || mediaType !in current.offeredMediaTypes) return
         _uiState.update { it.copy(mediaType = mediaType) }
         if (current.query.isNotBlank()) {
             viewModelScope.launch { performSearch(current.query, reset = true) }
@@ -283,7 +312,7 @@ class SearchViewModel(
         if (mediaType == null) return
         val current = _uiState.value
         if (current.query.isNotBlank()) return
-        if (mediaType !in current.availableMediaTypes) return
+        if (mediaType !in current.offeredMediaTypes) return
         _uiState.update { it.copy(mediaType = mediaType) }
     }
 
@@ -294,7 +323,7 @@ class SearchViewModel(
         val current = _uiState.value
         if (current.error != null || current.isSearching || !current.hasMore || current.query.isBlank()) return
         viewModelScope.launch {
-            performSearch(current.query, reset = false)
+            performSearch(current.query, reset = continuation == null)
         }
     }
 
@@ -308,7 +337,7 @@ class SearchViewModel(
         peopleJob?.cancel()
         _uiState.update { it.copy(people = emptyList(), isLoadingPeople = true) }
         peopleJob = viewModelScope.launch {
-            val people = catalogRepository.searchPeopleForQuery(query, mediaType.peopleMediaScopes)
+            val people = catalogRepository.searchPeopleForQuery(query, mediaType.peopleMediaScopes(_uiState.value.showAudiobooks))
             // Cancellation surfaces as an empty answer, not an exception.
             if (!isActive) return@launch
             val latest = _uiState.value
@@ -324,8 +353,9 @@ class SearchViewModel(
         val generation = if (reset) ++searchGeneration else searchGeneration
         if (reset) lastSearchedQuery = query
         val requestedMediaType = _uiState.value.mediaType
+        val showAudiobooks = _uiState.value.showAudiobooks
 
-        _uiState.update { it.copy(isSearching = true, error = null) }
+        _uiState.update { it.copy(isSearching = true, error = null, loadMoreError = null) }
         if (reset) searchPeople(query, requestedMediaType)
         // Box sets answer beside the first page and land with it, so the grid
         // does not shift under the viewer when they arrive.
@@ -342,7 +372,7 @@ class SearchViewModel(
                 source = "query",
                 query = query,
                 mediaType = requestedMediaType.types.singleOrNull(),
-                queryGroups = requestedMediaType.queryGroups,
+                queryGroups = requestedMediaType.queryGroups(showAudiobooks),
                 continuation = if (reset) null else continuation,
                 limit = pageSize,
             )
@@ -373,10 +403,13 @@ class SearchViewModel(
                     }
                 }
                 is ApiResult.Error, is ApiResult.NetworkError -> {
+                    if (result.isExpiredCursor) continuation = null
+                    val message = result.errorText(CommonR.string.search_failed)
                     _uiState.update {
                         it.copy(
                             isSearching = false,
-                            error = result.errorText(CommonR.string.search_failed),
+                            error = message.takeIf { reset },
+                            loadMoreError = message.takeUnless { reset },
                             hasSearched = true,
                         )
                     }

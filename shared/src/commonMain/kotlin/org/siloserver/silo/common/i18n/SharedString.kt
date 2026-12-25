@@ -16,6 +16,7 @@ enum class SharedString(val key: String) {
     NetworkErrorDetail("catalog.error.networkDetail"),
     NetworkErrorUnknown("catalog.error.networkUnknown"),
     RequestTimeout("catalog.error.timeout"),
+    ServerErrorTryAgain("error.internal_error"),
     ServerUpdateRequired("update.body"),
 
     // Choose a new password (temporary passwords).
@@ -41,6 +42,12 @@ enum class SharedString(val key: String) {
     ProfileRatingPg("newProfile.rating.pg"),
     ProfileRatingPg13("newProfile.rating.pg13"),
     ProfileRatingR("newProfile.rating.r"),
+    ProfileNoLimit("profiles.edit.noLimit"),
+    AllowedTitlesFailed("web.profiles.allowedTitles.titlesFailed"),
+    AllowedCollectionsFailed("web.profiles.allowedTitles.collectionsFailed"),
+    AllowedTitlesSearchFailed("web.profiles.allowedTitles.searchFailed"),
+    AllowTitleFailed("web.profiles.allowances.setTitleFailed"),
+    AllowCollectionFailed("web.profiles.allowances.setCollectionFailed"),
     ProfileCeilingAny("profiles.access.ceilingAny"),
     ProfileCeiling("profiles.access.ceiling"),
     ProfileLibrariesFailed("newProfile.librariesFailed"),

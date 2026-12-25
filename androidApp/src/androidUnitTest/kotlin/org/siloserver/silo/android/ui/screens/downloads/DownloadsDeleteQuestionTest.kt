@@ -6,16 +6,26 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.viewModelScope
+import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.siloserver.silo.android.ui.navigation.SoloPlayer
+import org.siloserver.silo.common.downloads.DownloadWaitReasons
+import org.siloserver.silo.common.pip.SiloPictureInPictureCoordinator
 import org.siloserver.silo.model.download.DownloadMediaType
 import kotlin.test.assertTrue
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
 
 /**
  * The delete question can name downloads that are still running. One that
@@ -35,33 +45,49 @@ class DownloadsDeleteQuestionTest {
 
     @Before
     fun openDatabase() {
+        // A running row asks what it waits for.
+        startKoin {
+            modules(
+                module {
+                    single { DownloadWaitReasons.create(ApplicationProvider.getApplicationContext()) }
+                    // The page watches for a small video's end.
+                    single { SoloPlayer(fixture.servers, SiloPictureInPictureCoordinator()) { false } }
+                },
+            )
+        }
         fixture = DownloadsPageFixture(tmp)
     }
 
     @After
-    fun closeDatabase() = fixture.close()
+    fun closeDatabase() {
+        fixture.close()
+        stopKoin()
+    }
 
     @Test
-    fun deletingASeasonKeepsTheEpisodeThatFinishedMeanwhile() {
-        val running = episode(1, season = 1)
-        val saved = episode(2, season = 1)
-        fixture.save(running)
-        fixture.finish(saved)
+    fun deletingRunningDownloadsKeepsTheOneThatFinishedMeanwhile() {
+        val finishes = episode(1, season = 1)
+        val stays = episode(2, season = 1)
+        fixture.save(finishes)
+        fixture.save(stays)
         fixture.finish(episode(3, season = 2))
         val page = fixture.viewModel()
-        compose.setContent { DownloadsScreen(onItemClick = {}, viewModel = page) }
+        compose.setContent { DownloadsScreen(onItemClick = {}, viewModel = page, monitoredViewModel = fixture.monitoredSeries()) }
 
-        click(hasText("Show"))
-        click(hasContentDescription("Remove all under Season 1"))
+        click(hasContentDescription("Delete all in Downloading"))
         waitFor(hasText("Delete 2 Downloads"))
-        fixture.finish(running)
-        waitUntil { page.uiState.value.sections.flatMap { it.entries }.flatMap { it.items() }.all { it.isComplete } }
+        fixture.finish(finishes)
+        waitUntil { page.uiState.value.sections.flatMap { it.entries }.flatMap { it.items() }.count { it.isComplete } == 2 }
         click(hasText("Delete 2 Downloads"))
 
-        // Deletes run in list order, and the running download is first: once the
-        // saved one is gone, the running one has had its turn.
-        waitUntil { !fixture.isSaved(saved) }
-        assertTrue(fixture.isSaved(running), "the download that finished meanwhile was deleted")
+        // Deletes run in list order, and the finished download is first: once the
+        // other one is gone, it has had its turn.
+        waitUntil { page.uiState.value.sections.flatMap { it.recordIds }.none { it == stays.record.id } }
+        assertTrue(fixture.isSaved(finishes), "the download that finished meanwhile was deleted")
+
+        // The page is still tidying up, and the database closes next.
+        page.viewModelScope.cancel()
+        waitUntil { page.viewModelScope.coroutineContext.job.isCompleted }
     }
 
     /** Runs the page's own work between checks; waiting alone would leave it standing still. */

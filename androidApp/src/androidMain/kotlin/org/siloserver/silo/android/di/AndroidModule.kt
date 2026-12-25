@@ -2,6 +2,7 @@
 
 package org.siloserver.silo.android.di
 
+import kotlinx.coroutines.launch
 import org.siloserver.silo.android.ui.metadata.ManagementViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -11,11 +12,11 @@ import kotlinx.coroutines.flow.onEach
 import org.siloserver.silo.model.profile.ActiveProfileStore
 import org.siloserver.silo.common.downloads.DownloadEnqueuer
 import org.siloserver.silo.common.downloads.DownloadHttp
-import org.siloserver.silo.common.downloads.DownloadSubscriptionEvaluatorFactory
 import org.siloserver.silo.common.downloads.DownloadSubscriptionWorker
 import org.siloserver.silo.common.downloads.OfflineMediaResolver
 import org.siloserver.silo.common.downloads.DownloadStorage
 import org.siloserver.silo.common.downloads.DownloadWorker
+import org.siloserver.silo.common.downloads.mayNameDownloads
 import org.siloserver.silo.common.downloads.withNewConnections
 import org.siloserver.silo.common.cast.SiloCastNsdBrowser
 import org.siloserver.silo.common.pairing.PairingDeviceId
@@ -72,6 +73,7 @@ import org.siloserver.silo.android.ui.screens.people.PersonDetailViewModel
 import org.siloserver.silo.android.ui.screens.auth.LoginViewModel
 import org.siloserver.silo.android.ui.screens.auth.ServerSetupViewModel
 import org.siloserver.silo.android.ui.screens.auth.SetupViewModel
+import org.siloserver.silo.android.ui.screens.auth.ForgotPasswordViewModel
 import org.siloserver.silo.android.ui.screens.auth.InviteClaimViewModel
 import org.siloserver.silo.android.ui.screens.auth.SignupViewModel
 import org.siloserver.silo.android.ui.screens.onboarding.OnboardingTourViewModel
@@ -223,9 +225,6 @@ val androidModule = module {
     single<org.siloserver.silo.repository.port.RevokedDownloadCleanupPort> {
         org.siloserver.silo.common.downloads.RevokedDownloadCleanup(androidContext(), get(), get())
     }
-    single<org.siloserver.silo.repository.DownloadSubscriptionRepository> {
-        org.siloserver.silo.common.data.repository.RoomDownloadSubscriptionRepository(db = get())
-    }
     single {
         val tokenManager: TokenManager = get()
         org.siloserver.silo.common.data.sync.SyncEngine(
@@ -358,6 +357,7 @@ val androidModule = module {
         SubtitleManager(
             libassBridge = get(),
             presentation = AndroidSubtitlePresentation.Phone,
+            subtitleOffsetHolder = get(),
         )
     }
     single { AudioTrackManager() }
@@ -423,7 +423,38 @@ val androidModule = module {
     single { org.siloserver.silo.common.downloads.LegacyDownloadImporter(androidContext().filesDir, get()) }
     single { OfflineMediaResolver(get(), get(), get()) }
     single { DownloadEnqueuer(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    single { DownloadSubscriptionEvaluatorFactory(get(), get(), get()) }
+    single { org.siloserver.silo.android.downloads.DownloadNotifier(androidContext(), get()) }
+    single {
+        org.siloserver.silo.common.downloads.SeriesMonitors(
+            api = get(),
+            db = get(),
+            downloads = get(),
+            metadata = get(),
+            enqueuer = get(),
+            catalog = get(),
+            watched = org.siloserver.silo.common.downloads.WatchedEpisodeFiles(get(), get(), get()),
+            localCopies = org.siloserver.silo.common.downloads.RevokedDownloadCleanup(androidContext(), get(), get()),
+            settings = get(),
+            registry = get(),
+            authorities = get(),
+            transitions = get(),
+            isMetered = androidContext().getSystemService(android.net.ConnectivityManager::class.java)::isActiveNetworkMetered,
+            onEpisodesQueued = get<org.siloserver.silo.android.downloads.DownloadNotifier>()::episodesQueued,
+            onFailed = get<org.siloserver.silo.android.downloads.DownloadNotifier>()::ended,
+            requestSync = { onWifi -> DownloadSubscriptionWorker.syncSoon(androidContext(), onWifi) },
+        )
+    }
+    single {
+        org.siloserver.silo.common.downloads.SeriesMonitorOverview(
+            monitors = get(),
+            db = get(),
+            downloads = get(),
+            waits = get(),
+            calendar = get(),
+            catalog = get(),
+            registry = get(),
+        )
+    }
     single { org.siloserver.silo.common.downloads.DownloadWaitReasons.create(androidContext()) }
     single(DownloadHttp) {
         createSiloClient(
@@ -450,6 +481,8 @@ val androidModule = module {
             transitions = get(),
             gate = get(),
             settings = get(),
+            mayName = get<org.siloserver.silo.network.ServerRegistry>()::mayNameDownloads,
+            onEnded = get<org.siloserver.silo.android.downloads.DownloadNotifier>()::ended,
         )
     }
     worker {
@@ -465,10 +498,7 @@ val androidModule = module {
         DownloadSubscriptionWorker(
             appContext = androidContext(),
             params = get(),
-            repository = get(),
-            evaluatorFactory = get(),
-            serverRegistry = get(),
-            profileRepository = get(),
+            monitors = get(),
         )
     }
     worker {
@@ -527,6 +557,7 @@ val androidModule = module {
             seriesTrackChoiceWriter = get(),
             seriesPlaybackReturns = get(),
             trickplayManifests = get(),
+            secondarySubtitleLoader = get<org.siloserver.silo.common.player.SiloPlayerFactory>().secondarySubtitleLoader,
         )
     }
     single { org.siloserver.silo.android.ui.screens.detail.SeriesPlaybackReturns(get()) }
@@ -543,7 +574,7 @@ val androidModule = module {
         )
     }
     viewModel { RecommendationsViewModel(get(), catalogLanguage = get(), mediaActions = get()) }
-    viewModel { SearchViewModel(get()) }
+    viewModel { SearchViewModel(get(), get<org.siloserver.silo.common.settings.PlayerSettingsStore>().showAudiobooksFlow) }
     single {
         org.siloserver.silo.common.settings.BrowsePrefsStore(
             context = get(),
@@ -566,10 +597,12 @@ val androidModule = module {
         ItemDetailViewModel(
             get(), get(), get(), get(), get(), get(), get(), params.get(),
             getOrNull<org.siloserver.silo.repository.port.UserItemStatePort>() ?: org.siloserver.silo.repository.port.NoOpUserItemStatePort,
+            ratings = get(),
             seriesTrackChoiceWriter = get(),
             profileSettings = get(),
             seriesPlaybackReturns = get(),
             awaitPlayerExit = get<org.siloserver.silo.common.player.PlaybackSessionLifecycle>()::awaitPlayerExit,
+            savedDownloads = get(),
         )
     }
     viewModel { params -> PersonDetailViewModel(get(), params.get(), get()) }
@@ -621,10 +654,11 @@ val androidModule = module {
             unregisterPush = { serverId, accountId -> get<AndroidPushRegistrar>().unregisterDevice(serverId, accountId) },
             restorePush = { get<AndroidPushRegistrar>().restoreRegistration(it) },
             advisoryAgeStore = get(),
+            endPlayback = { get<org.siloserver.silo.android.ui.navigation.SoloPlayer>().end() },
         )
     }
     single {
-        org.siloserver.silo.android.auth.ProfileSwitchTeardown(get(), get(), get(), get(), get(), get(), get(), advisoryAgeStore = get())
+        org.siloserver.silo.android.auth.ProfileSwitchTeardown(get(), get(), get(), get(), get(), get(), get(), get(), advisoryAgeStore = get())
     }
     // Profile Selection (Apple Settings → General → Profile Selection): the
     // choice kept on this device, the tracker MainActivity drives from
@@ -657,10 +691,24 @@ val androidModule = module {
                 )
         }
     }
+    single { org.siloserver.silo.android.SiloPresence(get(), get()) }
+    single { org.siloserver.silo.android.ui.navigation.SoloPlayer(get(), get(), get<org.siloserver.silo.common.player.PlaybackSessionLifecycle>()::awaitPlayerExit) }
+    single {
+        org.siloserver.silo.android.profiles.ProfileReturnDecision(
+            get(), get(), get(), get(), get(), get(),
+            scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate,
+            ),
+        )
+    }
     single { org.siloserver.silo.android.auth.ActiveProfileReset(get(), get(), get(), get(), get(), get(), get(), get(), get(), advisoryAgeStore = get()) }
     viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), advisoryAgeStore = get()) }
     viewModel { DiagnosticsViewModel(get()) }
-    viewModel { DownloadsViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { DownloadsViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { org.siloserver.silo.android.ui.screens.downloads.MonitoredSeriesViewModel(get(), get()) }
+    viewModel { (seriesId: String) ->
+        org.siloserver.silo.android.ui.screens.downloads.SeriesMonitorViewModel(seriesId, get(), get(), get(), get(), get())
+    }
     viewModel { org.siloserver.silo.android.ui.screens.pairing.CompanionPairingViewModel(get(), get(), get()) }
     viewModel {
         val tokens = get<org.siloserver.silo.network.TokenManager>()
@@ -671,20 +719,32 @@ val androidModule = module {
             secureOrigin = SecureOriginResolver()::secureOrigin,
         )
     }
-    viewModel {
+    viewModel { (addsAccount: Boolean) ->
         val signOut = get<org.siloserver.silo.android.auth.SignOutTeardown>()
         val downloads = get<org.siloserver.silo.common.downloads.DownloadMetadataStore>()
         LoginViewModel(
             get(), get(), get(), get(), get(), get(),
             signOutAccount = { serverId, accountId -> signOut.signOutAccount(serverId, accountId) },
             downloadSummary = { serverId, accountId -> downloads.downloadSummary(serverId, accountId) },
+            addsAccount = addsAccount,
         )
     }
     viewModel {
         org.siloserver.silo.android.ui.screens.settings.SignInSettingsViewModel(get(), get(), get(), get(), get())
     }
-    viewModel { SetupViewModel(get()) }
+    viewModel { SetupViewModel(get(), get()) }
+    single { org.siloserver.silo.repository.SavedServerValidator(get(), get(), get()) }
+    viewModel { params ->
+        val registry = get<org.siloserver.silo.network.ServerRegistry>()
+        org.siloserver.silo.common.recovery.ServerRecoveryViewModel(
+            params.get(), registry.entries, registry.activeServerId,
+            get<org.siloserver.silo.repository.SavedServerValidator>()::check,
+        )
+    }
     viewModel { SignupViewModel(get()) }
+    viewModel { (login: String, serverId: String, serverUrl: String) ->
+        ForgotPasswordViewModel(login, serverId, serverUrl, get(), get())
+    }
     viewModel { InviteClaimViewModel(get(), get()) }
     viewModel { OnboardingTourViewModel(get(), get(), get(), get(), get()) }
     viewModel {
@@ -694,25 +754,26 @@ val androidModule = module {
             registry = get(),
             tokenManager = get(),
             profilesRefresher = get(),
+            launchPreferences = get(),
         )
     }
     viewModel {
         org.siloserver.silo.android.ui.screens.profiles.ProfileSwitcherViewModel(get(), registry = get(), profilesRefresher = get())
     }
     viewModel {
-        val signOut = get<org.siloserver.silo.android.auth.SignOutTeardown>()
         org.siloserver.silo.android.ui.screens.servers.ChangeAccountViewModel(
             registry = get(),
             authRepository = get(),
             tokenManager = get(),
             profilesRefresher = get(),
-            flushPendingSettings = { signOut.flushPendingSettings() },
+            flushPendingSettings = beforeAccountSwitch(),
             clearProfileCaches = profileCacheReset(),
         )
     }
     viewModel { PasswordChangeViewModel(get<org.siloserver.silo.repository.AuthRepository>()) }
     viewModel { CreateProfileViewModel(get()) }
     viewModel { EditProfileViewModel(get()) }
+    viewModel { params -> org.siloserver.silo.viewmodel.ProfileAllowancesViewModel(get(), params.get()) }
     viewModel {
         val signOut = get<org.siloserver.silo.android.auth.SignOutTeardown>()
         val downloads = get<org.siloserver.silo.common.downloads.DownloadMetadataStore>()
@@ -722,7 +783,7 @@ val androidModule = module {
             restorePush = { get<AndroidPushRegistrar>().restoreRegistration(it) },
             signOutAccount = { serverId, accountId -> signOut.signOutAccount(serverId, accountId) },
             downloadSummary = { serverId, accountId -> downloads.downloadSummary(serverId, accountId) },
-            flushPendingSettings = { signOut.flushPendingSettings() },
+            flushPendingSettings = beforeAccountSwitch(),
             clearProfileCaches = profileCacheReset(),
         )
     }
@@ -817,7 +878,7 @@ val androidModule = module {
     }
     // Watch Party (phone). The shared ViewModels own the state; the handoff
     // carries invitations and detail-page items to the hub in memory.
-    single { org.siloserver.silo.android.ui.screens.watchparty.WatchPartyHandoff() }
+    single { org.siloserver.silo.android.ui.screens.watchparty.WatchPartyHandoff(previews = get()) }
     viewModel {
         val registry = get<org.siloserver.silo.network.ServerRegistry>()
         org.siloserver.silo.viewmodel.WatchPartyHubViewModel(
@@ -886,6 +947,21 @@ private suspend fun accountNameOn(
         } else {
             null
         }
+}
+
+/**
+ * What another account waits for before it becomes active: solo video ends and
+ * pending settings are pushed, both while the account they belong to is open.
+ */
+private fun org.koin.core.scope.Scope.beforeAccountSwitch(): suspend () -> Unit {
+    val signOut = get<org.siloserver.silo.android.auth.SignOutTeardown>()
+    val soloPlayer = get<org.siloserver.silo.android.ui.navigation.SoloPlayer>()
+    return {
+        kotlinx.coroutines.coroutineScope {
+            launch { soloPlayer.end() }
+            signOut.flushPendingSettings()
+        }
+    }
 }
 
 /**
