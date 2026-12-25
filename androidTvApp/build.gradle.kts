@@ -103,6 +103,11 @@ android {
     sourceSets {
         getByName("main").setRoot("src/androidMain")
         getByName("test").setRoot("src/androidUnitTest")
+        // Only Zidoo builds override the stock TV icon, banner and in-app artwork.
+        if (zidooDev) {
+            getByName("debug").res.srcDir("src/zidoo/res")
+            getByName("release").res.srcDir("src/zidoo/res")
+        }
     }
     defaultConfig {
         // Shares one Play listing with the phone app, so both must use the
