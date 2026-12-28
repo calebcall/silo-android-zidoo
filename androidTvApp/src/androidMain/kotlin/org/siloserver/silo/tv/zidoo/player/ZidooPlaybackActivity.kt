@@ -133,7 +133,8 @@ class ZidooPlaybackActivity : ComponentActivity() {
         // progress-saving library session.
         val host = zidooPlayerHost()
         val plannedLaunch = launchPlan(host.customStart(intent))
-        if (plannedLaunch == LaunchPlan.Stop) return finish()
+        // The host may have suspended while the profile changed.
+        if (plannedLaunch == LaunchPlan.Stop || !viewer.current()) return finish()
         val custom = (plannedLaunch as? LaunchPlan.Custom)?.start
         val sendsProgress = (plannedLaunch as? LaunchPlan.Custom)?.sendsProgress ?: true
         fun customAllowed() = custom == null || custom.allowed()
@@ -458,7 +459,7 @@ class ZidooPlaybackActivity : ComponentActivity() {
             displayBinding.release()
             withContext(NonCancellable) {
                 sessionId?.let { id ->
-                    val final = if (sendsProgress) returnedSeconds ?: lastStatusSeconds else null
+                    val final = finalPosition(sendsProgress, returnedSeconds, lastStatusSeconds)
                     if (!sendsProgress) report.endUntracked()
                     else report.closing(hasPosition = final != null, usedLastStatus = returnedSeconds == null && final != null)
                     val finalPaused = final?.let { true }

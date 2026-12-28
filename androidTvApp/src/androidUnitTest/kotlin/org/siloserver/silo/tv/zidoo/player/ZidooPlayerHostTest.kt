@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.koin.core.context.startKoin
@@ -51,5 +52,12 @@ class ZidooPlayerHostTest {
         attempt.failed(PlaybackIssue.Native)
         assertEquals("Scene unavailable", attempt.summary)
         assertEquals("Pick another scene.", attempt.explanation)
+    }
+
+    @Test fun aLaunchThatSendsNoProgressNeverSavesAPosition() {
+        assertNull(finalPosition(sendsProgress = false, returned = 90.0, lastStatus = 60.0))
+        assertEquals(90.0, finalPosition(sendsProgress = true, returned = 90.0, lastStatus = 60.0))
+        assertEquals(60.0, finalPosition(sendsProgress = true, returned = null, lastStatus = 60.0))
+        assertNull(finalPosition(sendsProgress = true, returned = null, lastStatus = null))
     }
 }

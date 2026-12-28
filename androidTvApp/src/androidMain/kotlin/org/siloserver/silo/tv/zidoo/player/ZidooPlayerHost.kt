@@ -13,10 +13,13 @@ import org.siloserver.silo.network.AuthScopeSnapshot
  * in Koin as `single<ZidooPlayerHost>`. The player never refers to that app.
  */
 internal interface ZidooPlayerHost {
-    /** Hides the Media3 choice and always uses the native player. */
+    /**
+     * Always uses the native player, whatever the viewer chose earlier. An app
+     * that sets this must also hide the Video player row in its settings.
+     */
     val nativeOnly: Boolean get() = false
 
-    /** Called once per launch, on the main thread. Null means ordinary playback. */
+    /** Called once per launch, on the main thread. Null means ordinary playback. Must not throw. */
     suspend fun customStart(intent: Intent): CustomStart? = null
 
     /** Called before metadata loads, for ordinary playback only. The result receives the exit evidence. */
@@ -92,3 +95,7 @@ internal fun launchPlan(custom: CustomStart?): LaunchPlan = when (custom) {
     CustomStart.Refused -> LaunchPlan.Stop
     is CustomStart.Fixed -> LaunchPlan.Custom(custom, custom.persistence == ProgressPersistenceV3.SERVER)
 }
+
+/** The position saved when playback ends. Null leaves Silo's resume point alone. */
+internal fun finalPosition(sendsProgress: Boolean, returned: Double?, lastStatus: Double?): Double? =
+    if (sendsProgress) returned ?: lastStatus else null
