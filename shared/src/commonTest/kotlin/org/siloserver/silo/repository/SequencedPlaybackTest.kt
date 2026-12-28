@@ -642,6 +642,9 @@ class SequencedPlaybackTest {
             // into PlaybackStopV2 and journals it before network I/O.
             val stopped = runtime.stop("session-1", finalPosition = 95.5, finalIsPaused = true)
             assertEquals("stop_pending", assertIs<ApiResult.Error>(stopped).error)
+            assertEquals(PlaybackStopRecord.PendingPosition, runtime.stopRecord("session-1", 95.5))
+            assertEquals(PlaybackStopRecord.Unknown, runtime.stopRecord("session-1", 73.0))
+            assertEquals(PlaybackStopRecord.Unknown, runtime.stopRecord("unknown", 95.5))
             val journaledStop = assertNotNull(store.entries.single().stop)
             assertEquals(2L, journaledStop.sequence)
             assertEquals(95.5, journaledStop.position)
@@ -649,10 +652,15 @@ class SequencedPlaybackTest {
             assertEquals(2L, store.entries.single().sequence)
 
             // When network returns on next start, recovery replays that exact seq-2 exit stop.
+            val repository = PlaybackRepository(runtime)
+            assertEquals(0L, repository.positionStopRevision)
             stopOnline = true
             assertIs<ApiResult.Success<*>>(runtime.start(request().copy(playbackAttemptId = "attempt-2")))
             val replayed = stopBodies.last()
+            assertEquals(1L, repository.positionStopRevision)
             assertEquals(journaledStop, replayed)
+            assertEquals(PlaybackStopRecord.Settled, runtime.stopRecord("session-1", 95.5))
+            assertEquals(PlaybackStopRecord.Unknown, runtime.stopRecord("session-2", 95.5))
             assertTrue(store.entries.single { it.sessionId == "session-1" }.terminal)
         } finally { c.close() }
     }

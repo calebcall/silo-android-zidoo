@@ -1,0 +1,19 @@
+# Player files this repository owns. The appliance takes them unchanged from a tagged release.
+androidTvApp/src/androidMain/kotlin/org/siloserver/silo/tv/zidoo/player
+androidTvApp/src/androidUnitTest/kotlin/org/siloserver/silo/tv/zidoo/player
+androidTvApp/src/androidMain/kotlin/org/siloserver/silo/tv/zidoo/SiloZidooPerf.kt
+android-shared/src/androidMain/kotlin/org/siloserver/silo/common/player
+android-shared/src/androidUnitTest/kotlin/org/siloserver/silo/common/player
+shared/src/androidMain/kotlin/org/siloserver/silo/player
+shared/src/commonMain/kotlin/org/siloserver/silo/domain/player
+shared/src/commonMain/kotlin/org/siloserver/silo/model/playback
+shared/src/commonMain/kotlin/org/siloserver/silo/playback
+shared/src/commonMain/kotlin/org/siloserver/silo/player
+shared/src/commonMain/kotlin/org/siloserver/silo/repository/PlaybackRepository.kt
+shared/src/commonMain/kotlin/org/siloserver/silo/repository/SequencedPlayback.kt
+shared/src/commonTest/kotlin/org/siloserver/silo/domain/player
+shared/src/commonTest/kotlin/org/siloserver/silo/model/playback
+shared/src/commonTest/kotlin/org/siloserver/silo/playback
+shared/src/commonTest/kotlin/org/siloserver/silo/player
+shared/src/commonTest/kotlin/org/siloserver/silo/repository/SequencedPlaybackDirectTransportTest.kt
+shared/src/commonTest/kotlin/org/siloserver/silo/repository/SequencedPlaybackTest.kt

@@ -18,7 +18,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -167,35 +166,36 @@ fun ThumbhashImage(
     val context = LocalContext.current
     val deferPresentationWhile = LocalImagePresentationDeferral.current
     val requestKey = cacheKey ?: url
-    var loadedKey by remember { mutableStateOf<String?>(null) }
-    val heldImage = remember(requestKey) {
-        // Only while another image is on its way: a URL withdrawn on
-        // purpose (a spoiler-hidden still) must not leave the old pixels up.
-        loadedKey?.takeIf { holdPreviousImage && !url.isNullOrBlank() && it != requestKey }
+    // Only carry a loaded hero across consecutive permitted URLs. A withdrawn
+    // URL or disabled handoff disposes this state even if the cache key stays.
+    val loadedKey = if (holdPreviousImage && !url.isNullOrBlank()) {
+        remember { mutableStateOf<String?>(null) }
+    } else null
+    val heldImage = if (loadedKey != null) remember(requestKey) {
+        loadedKey.value?.takeIf { it != requestKey }
             ?.let { context.imageLoader.memoryCache?.get(MemoryCache.Key(it))?.image?.asPainter(context) }
-    }
-    val rememberLoaded = { if (holdPreviousImage) loadedKey = requestKey }
+    } else null
+    val rememberLoaded = { loadedKey?.value = requestKey }
 
-    // Cached placeholders resolve synchronously (instant on scroll-back); a cold
-    // hash decodes off the composition thread and blurs up a frame later, so the
-    // per-cell cosine decode never blocks scrolling.
-    val cachedPlaceholder = remember(thumbhash) {
-        thumbhash?.takeIf { it.isNotBlank() }?.let { ThumbhashPainterCache.get(it) }
-    }
-    // Set when a nonblank ThumbHash fails to decode, so the image can fall back
-    // to the default artwork rather than wait on a placeholder that never comes.
+    // A reused card must forget its old blur in this composition, before
+    // effects run. A keyed producer alone retains its value until the new
+    // decode finishes. Blank and cached hashes need no coroutine.
     var thumbhashUnusable by remember(thumbhash) { mutableStateOf(false) }
-    // Plain `val` (not `by`) so the null-checked `placeholder` smart-casts below.
-    val thumbhashPlaceholder = produceState(initialValue = cachedPlaceholder, thumbhash, cachedPlaceholder) {
-        if (cachedPlaceholder != null) return@produceState
-        val hash = thumbhash?.takeIf { it.isNotBlank() } ?: run {
-            value = null
-            return@produceState
+    val thumbhashPlaceholder = if (thumbhash.isNullOrBlank()) null else {
+        var painter by remember(thumbhash) { mutableStateOf(ThumbhashPainterCache.get(thumbhash)) }
+        if (painter == null && !thumbhashUnusable) {
+            LaunchedEffect(thumbhash) {
+                val decoded = withContext(Dispatchers.Default) { decodeThumbhashPainter(thumbhash) }
+                if (decoded != null) {
+                    ThumbhashPainterCache.put(thumbhash, decoded)
+                    painter = decoded
+                } else {
+                    thumbhashUnusable = true
+                }
+            }
         }
-        val decoded = withContext(Dispatchers.Default) { decodeThumbhashPainter(hash) }
-        if (decoded != null) ThumbhashPainterCache.put(hash, decoded) else thumbhashUnusable = true
-        value = decoded
-    }.value
+        painter
+    }
     val placeholder = heldImage ?: thumbhashPlaceholder
     val hasUsableThumbhash = !thumbhash.isNullOrBlank() && !thumbhashUnusable
 

@@ -2148,12 +2148,12 @@ fun TvAppNavigation(
             val playerContext = androidx.compose.ui.platform.LocalContext.current
             // Experimental hardware playback only for ordinary local video starts.
             // Remote, party and queue handoffs still need Silo's Media3 lifecycle.
-            if (org.siloserver.silo.tv.zidoo.ZidooNativeSettings.enabled(playerContext) &&
+            if (org.siloserver.silo.tv.zidoo.player.ZidooNativeSettings.enabled(playerContext) &&
                 roomId == null && commandId == null && castLaunchId == null &&
                 episodeSelectionHandoffNonce == null && autoAdvanceCount == 0 &&
                 backStack.arguments?.getString(TvRoute.Player.ARG_SHUFFLE_ID) == null
             ) {
-                org.siloserver.silo.tv.zidoo.ZidooNativePlaybackScreen(
+                org.siloserver.silo.tv.zidoo.player.ZidooNativePlaybackScreen(
                     contentId = contentId,
                     libraryId = backStack.arguments?.getString("libraryId")?.toIntOrNull(),
                     fileId = preferredFileId,

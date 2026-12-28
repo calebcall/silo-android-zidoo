@@ -81,6 +81,13 @@ data class PlaybackJournalEntry(
     val routeEventTimes: Map<String, Long> = emptyMap(),
 )
 
+internal fun PlaybackJournalEntry.stopRecordFor(position: Double?): PlaybackStopRecord = when {
+    terminal -> PlaybackStopRecord.Settled
+    position != null && position.isFinite() && position >= 0 && stop?.position == position &&
+        stop.isPaused == true && stop.sequence != null -> PlaybackStopRecord.PendingPosition
+    else -> PlaybackStopRecord.Unknown
+}
+
 /** One shared coordinator covers local, cast, candidate and orphan cleanup callers. */
 class SequencedPlayback(
     private val api: PlaybackV2Api,
@@ -145,6 +152,12 @@ class SequencedPlayback(
     private val PlaybackJournalEntry.isTemporary: Boolean get() = loginId.startsWith(TEMPORARY_LOGIN_PREFIX)
 
     private val mutex = Mutex()
+    // A start may deliver a previous stop after the caller read watch detail.
+    // Written under mutex. A receipt warrants re-reading the server, never
+    // assuming the journaled position won over another device or expiry.
+    @kotlin.concurrent.Volatile
+    internal var positionStopRevision = 0L
+        private set
     private var entries: List<PlaybackJournalEntry>? = null
     private val adopted = mutableSetOf<String>()
     // An evicted attempt ID may be reused. Its next decision must never make old subtitle headers current.
@@ -159,6 +172,22 @@ class SequencedPlayback(
     @kotlin.concurrent.Volatile private var sessionsWithPendingReplan: Set<String> = emptySet()
     @kotlin.concurrent.Volatile private var latestAcknowledgedReplans: Map<String, AcknowledgedReplanV3> = emptyMap()
     fun owns(sessionId: String): Boolean = sessionId in sessions
+
+    /** Never open storage or wait behind a network call to render a notice.
+     * A temporary cast, ambiguous identity or different sample is not proof
+     * that the position survived on this device. */
+    internal fun stopRecord(sessionId: String, finalPosition: Double?): PlaybackStopRecord {
+        if (!mutex.tryLock()) return PlaybackStopRecord.Unknown
+        try {
+            val entry = entries?.singleOrNull { it.sessionId == sessionId }
+                ?: return PlaybackStopRecord.Unknown
+            if (entry.isTemporary) return PlaybackStopRecord.Unknown
+            return entry.stopRecordFor(finalPosition)
+        } finally {
+            mutex.unlock()
+        }
+    }
+
     fun hasPendingReplan(sessionId: String): Boolean = sessionId in sessionsWithPendingReplan
     fun latestAcknowledgedReplan(sessionId: String): AcknowledgedReplanV3? = latestAcknowledgedReplans[sessionId]
 
@@ -1267,6 +1296,7 @@ class SequencedPlayback(
             if (scope(entry) == null) return stopPending()
             when (val result = api.stop(captured, requireNotNull(entry.sessionId), requireNotNull(entry.stop))) {
                 is ApiResult.Success -> {
+                    if (entry.stop.position != null) positionStopRevision++
                     save(entry.copy(terminal = true, progress = null))
                     return ApiResult.Success(Unit)
                 }

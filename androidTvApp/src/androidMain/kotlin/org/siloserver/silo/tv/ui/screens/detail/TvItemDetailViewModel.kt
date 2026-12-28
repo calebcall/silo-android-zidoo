@@ -1056,14 +1056,16 @@ class TvItemDetailViewModel(
      * season selection is preserved.
      */
     fun refreshOnReturn() {
-        // The appliance returns as soon as the final stop is durable. Keep
+        // Native playback returns as soon as the final stop is durable. Keep
         // the page interactive, but re-read the server only once it settles.
         if (org.siloserver.silo.tv.BuildConfig.ZIDOO_OPTIMIZED) {
-            org.siloserver.silo.tv.zidoo.ZidooStopQueue.activeJob()?.let { pending ->
+            if (org.siloserver.silo.tv.zidoo.player.ZidooStopQueue.activeJob() != null) {
                 routePaused = false
-                viewModelScope.launch {
-                    pending.join()
-                    if (!routePaused) refreshOnReturn()
+                if (pendingReturnRefresh?.isActive != true) {
+                    pendingReturnRefresh = viewModelScope.launch {
+                        org.siloserver.silo.tv.zidoo.player.ZidooStopQueue.awaitPending()
+                        if (!routePaused) refreshOnReturn()
+                    }
                 }
                 return
             }
@@ -1649,6 +1651,9 @@ class TvItemDetailViewModel(
 
     /** The page left the screen; [refreshOnReturn] brings it back. */
     fun onRoutePaused() {
+        // Cancel only this screen's waiter. The process owns the actual stop.
+        pendingReturnRefresh?.cancel()
+        pendingReturnRefresh = null
         stopTranslations()
         routePaused = true
     }
@@ -2441,6 +2446,7 @@ class TvItemDetailViewModel(
     private var pendingUnavailableReconcile: Pair<Set<Int>, Int?>? = null
     // Off screen, from pause to the return refresh: a list read again as the
     // page comes back waits for that refresh.
+    private var pendingReturnRefresh: Job? = null
     private var routePaused = false
     private var nextUpPlaybackDetailGeneration: Long = 0
     private var nextUpSelectorRevision: Long = 0
