@@ -1,4 +1,4 @@
-package org.siloserver.silo.tv.zidoo
+package org.siloserver.silo.tv.zidoo.player
 
 import java.net.URI
 

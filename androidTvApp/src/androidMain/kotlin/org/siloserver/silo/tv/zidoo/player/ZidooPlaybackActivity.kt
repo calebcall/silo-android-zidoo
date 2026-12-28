@@ -1,4 +1,4 @@
-package org.siloserver.silo.tv.zidoo
+package org.siloserver.silo.tv.zidoo.player
 
 import android.app.Activity
 import android.content.Intent
@@ -13,6 +13,7 @@ import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
+import org.siloserver.silo.tv.zidoo.SiloZidooPerf
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL

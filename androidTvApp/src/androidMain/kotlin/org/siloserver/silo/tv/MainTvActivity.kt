@@ -640,7 +640,7 @@ class MainTvActivity : ComponentActivity() {
                 showTitleArt = { get<TitleArtStore>(TitleArtStore::class.java).state.value.showTitleArt },
                 warmPlayback = {
                     if (BuildConfig.ZIDOO_OPTIMIZED &&
-                        org.siloserver.silo.tv.zidoo.ZidooNativeSettings.enabled(this@MainTvActivity)
+                        org.siloserver.silo.tv.zidoo.player.ZidooNativeSettings.enabled(this@MainTvActivity)
                     ) {
                         // Prime the server admission metadata but don't initialize
                         // the unused Media3 transport and FFmpeg at cold launch.

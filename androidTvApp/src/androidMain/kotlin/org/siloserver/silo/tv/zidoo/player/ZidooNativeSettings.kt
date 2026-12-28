@@ -1,4 +1,4 @@
-package org.siloserver.silo.tv.zidoo
+package org.siloserver.silo.tv.zidoo.player
 
 import android.content.ComponentName
 import android.content.Context

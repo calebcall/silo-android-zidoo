@@ -106,7 +106,7 @@ fun TvHomeScreen(
                 // Let the first real home frame render before warming native
                 // platform codec evidence off the UI thread.
                 kotlinx.coroutines.delay(750)
-                if (org.siloserver.silo.tv.zidoo.ZidooNativeSettings.enabled(applianceContext) &&
+                if (org.siloserver.silo.tv.zidoo.player.ZidooNativeSettings.enabled(applianceContext) &&
                     org.siloserver.silo.tv.zidoo.SiloZidooPerf.claimNativeWarmup()
                 ) {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -137,7 +137,7 @@ fun TvHomeScreen(
     androidx.lifecycle.compose.LifecycleResumeEffect(viewModel) {
         val refreshAllowed = shouldRefreshOnResume()
         val pending = if (org.siloserver.silo.tv.BuildConfig.ZIDOO_OPTIMIZED)
-            org.siloserver.silo.tv.zidoo.ZidooStopQueue.activeJob() else null
+            org.siloserver.silo.tv.zidoo.player.ZidooStopQueue.activeJob() else null
         viewModel.onShown(
             refreshOnResume = refreshAllowed && pending == null,
             deferPendingRefresh = !refreshAllowed || pending != null,
@@ -160,7 +160,7 @@ fun TvHomeScreen(
     LaunchedEffect(refreshAllowed) {
         if (refreshAllowed) {
             if (org.siloserver.silo.tv.BuildConfig.ZIDOO_OPTIMIZED)
-                org.siloserver.silo.tv.zidoo.ZidooStopQueue.awaitPending()
+                org.siloserver.silo.tv.zidoo.player.ZidooStopQueue.awaitPending()
             viewModel.runPendingRealtimeRefresh()
         }
     }

@@ -1442,10 +1442,10 @@ private fun TvPlaybackSettingsPane(
 
     val zidooContext = LocalContext.current
     val zidooAvailable = remember(zidooContext) {
-        org.siloserver.silo.tv.zidoo.ZidooNativeSettings.available(zidooContext)
+        org.siloserver.silo.tv.zidoo.player.ZidooNativeSettings.available(zidooContext)
     }
     var zidooNative by remember(zidooContext) {
-        mutableStateOf(org.siloserver.silo.tv.zidoo.ZidooNativeSettings.enabled(zidooContext))
+        mutableStateOf(org.siloserver.silo.tv.zidoo.player.ZidooNativeSettings.enabled(zidooContext))
     }
     val bufferingQualityFocus = remember { FocusRequester() }
     val seekFallbackFocus = remember { FocusRequester() }
@@ -1540,7 +1540,7 @@ private fun TvPlaybackSettingsPane(
                         focusRequester = firstFocusRequester,
                         onClick = {
                             zidooNative = !zidooNative
-                            org.siloserver.silo.tv.zidoo.ZidooNativeSettings.setEnabled(zidooContext, zidooNative)
+                            org.siloserver.silo.tv.zidoo.player.ZidooNativeSettings.setEnabled(zidooContext, zidooNative)
                         },
                     )
                 }

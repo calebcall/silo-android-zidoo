@@ -94,7 +94,7 @@
         <!-- In-app handoff; inaccessible to other apps. Opt-in development
              build and supported-device checks are also enforced in the activity. -->
         <activity
-            android:name=".zidoo.ZidooPlaybackActivity"
+            android:name=".zidoo.player.ZidooPlaybackActivity"
             android:exported="false"
             android:enabled="${zidooProbeEnabled}"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|locale|layoutDirection" />

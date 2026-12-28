@@ -1,4 +1,4 @@
-package org.siloserver.silo.tv.zidoo
+package org.siloserver.silo.tv.zidoo.player
 
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.tv.material3.Text
+import org.siloserver.silo.tv.zidoo.SiloZidooPerf
 
 /** Separate route from the Media3 screen, so it never constructs a second player. */
 @Composable

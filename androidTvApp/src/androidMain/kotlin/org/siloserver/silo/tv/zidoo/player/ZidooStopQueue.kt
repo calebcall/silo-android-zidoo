@@ -1,4 +1,4 @@
-package org.siloserver.silo.tv.zidoo
+package org.siloserver.silo.tv.zidoo.player
 
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope

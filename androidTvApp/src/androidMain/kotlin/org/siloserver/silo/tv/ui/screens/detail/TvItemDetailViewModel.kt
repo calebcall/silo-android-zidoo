@@ -1059,7 +1059,7 @@ class TvItemDetailViewModel(
         // The appliance returns as soon as the final stop is durable. Keep
         // the page interactive, but re-read the server only once it settles.
         if (org.siloserver.silo.tv.BuildConfig.ZIDOO_OPTIMIZED) {
-            org.siloserver.silo.tv.zidoo.ZidooStopQueue.activeJob()?.let { pending ->
+            org.siloserver.silo.tv.zidoo.player.ZidooStopQueue.activeJob()?.let { pending ->
                 routePaused = false
                 viewModelScope.launch {
                     pending.join()
