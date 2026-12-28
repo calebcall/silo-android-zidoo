@@ -186,8 +186,8 @@ class ZidooPlaybackActivity : ComponentActivity() {
                     contentId, libraryId, viewer.generation, accessRevision, owner, SystemClock.elapsedRealtime(),
                 ),
             )
-            // Fetch metadata and probe the actual HDMI/codec capabilities in
-            // parallel. No hardcoded device claims or stale profile evidence.
+            // Fetch metadata and probe the current HDMI and codec state in
+            // parallel, so neither is stale.
             val stopRevision = repository.positionStopRevision
             val (watchResult, capabilitiesAndContext) = coroutineScope {
                 val watch = async {
@@ -203,7 +203,8 @@ class ZidooPlaybackActivity : ComponentActivity() {
                         formFactor = "tv", ffmpegAvailable = false, capabilities = caps,
                     )
                     SiloZidooPerf.span("native_capabilities_ready", start)
-                    caps to context
+                    // Silo must judge the file against the Zidoo player, not the screen.
+                    caps.forZidooPlayer() to context.forZidooPlayer()
                 }
                 watch.await() to detected.await()
             }
