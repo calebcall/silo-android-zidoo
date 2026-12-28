@@ -142,9 +142,9 @@ fun TvHomeScreen(
             refreshOnResume = refreshAllowed && pending == null,
             deferPendingRefresh = !refreshAllowed || pending != null,
         )
-        val refresh = pending?.let { job ->
+        val refresh = pending?.let {
             returnScope.launch {
-                job.join()
+                org.siloserver.silo.tv.zidoo.player.ZidooStopQueue.awaitPending()
                 if (shouldRefreshOnResume()) viewModel.refreshFromRealtime()
                 else viewModel.runPendingRealtimeRefresh()
             }

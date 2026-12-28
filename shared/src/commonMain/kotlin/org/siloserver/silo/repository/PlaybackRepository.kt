@@ -8,7 +8,18 @@ import kotlinx.coroutines.CancellationException
 import org.siloserver.silo.network.ApiResult
 import org.siloserver.silo.network.AuthScopeSnapshot
 
+/** Settled means no further stop is due. It does not guarantee that a
+ * remote session which expired still accepted the final position. */
+enum class PlaybackStopRecord { Settled, PendingPosition, Unknown }
+
 class PlaybackRepository(private val sequenced: SequencedPlayback) {
+    /** Process-local invalidation signal. Contains no session or position data. */
+    val positionStopRevision: Long get() = sequenced.positionStopRevision
+
+    /** Read the latest local result after session cleanup may have retried a failed stop. */
+    fun stopRecord(sessionId: String, finalPosition: Double?): PlaybackStopRecord =
+        sequenced.stopRecord(sessionId, finalPosition)
+
     suspend fun controlOwner(sessionId: String): Pair<AuthScopeSnapshot, String?>? = sequenced.controlOwner(sessionId)
     fun isSequenced(sessionId: String): Boolean = sequenced.owns(sessionId)
     fun hasPendingReplan(sessionId: String): Boolean = sequenced.hasPendingReplan(sessionId)

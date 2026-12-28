@@ -27,8 +27,8 @@ internal object ZidooNativeSettings {
     }
 
     fun enabled(context: Context): Boolean =
-        available(context) && context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(ENABLED, true)
+        available(context) && (zidooPlayerHost().nativeOnly ||
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED, true))
 
     fun setEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()

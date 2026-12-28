@@ -21,6 +21,23 @@ fixes separate. See `docs/playback/` for playback decisions.
   debug and release builds. Require server room and playback capabilities. See
   [qualification](docs/watch-party-implementation-plan.md).
 
+## Zidoo player ownership
+
+This repository owns the native Zidoo player and all merges from upstream
+Silo. The appliance (`silo-zidoo-appliance`) merges tagged releases from here
+and never edits player files. They live in `androidTvApp/.../tv/zidoo/player/`
+and are listed in `scripts/zidoo-player-paths.txt`.
+
+| Question | Repository |
+|---|---|
+| Does it change how a file is prepared, launched, tracked, resumed or stopped? | This one |
+| Does it fix general Silo behavior? | This one, or upstream Silo |
+| Does it exist because the Z9X boots into Silo, or for the theater? | Appliance |
+
+Player code never checks for the appliance. The appliance plugs in through
+`ZidooPlayerHost`, whose default does nothing. Changing that interface needs
+a matching change in the appliance.
+
 ## Build and test
 
 For bug fixes, proceed without asking to open an issue. Link an existing

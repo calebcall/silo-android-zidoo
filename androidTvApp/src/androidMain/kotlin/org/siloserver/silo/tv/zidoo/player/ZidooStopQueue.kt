@@ -19,7 +19,12 @@ internal object ZidooStopQueue {
     fun activeJob(): Job? = synchronized(lock) { pending?.takeUnless { it.isCompleted } }
 
     suspend fun awaitPending() {
-        activeJob()?.join()
+        // A later stop may have joined the queue while this caller waited.
+        // Recheck the tail before another session reads server progress.
+        while (true) {
+            val job = activeJob() ?: return
+            job.join()
+        }
     }
 
     fun enqueue(stop: suspend () -> Unit): Job {
