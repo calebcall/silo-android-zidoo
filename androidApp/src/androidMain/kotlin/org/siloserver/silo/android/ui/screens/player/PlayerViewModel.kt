@@ -170,6 +170,7 @@ import org.siloserver.silo.model.subtitles.SubtitleSyncState
 import org.siloserver.silo.common.player.subtitleSyncName
 import org.siloserver.silo.playback.applyAuthoritativeSubtitleReadyTrack
 import org.siloserver.silo.model.subtitles.SubtitleAiJob
+import org.siloserver.silo.model.subtitles.SubtitleAiJobKind
 import org.siloserver.silo.model.subtitles.SubtitleAiQuota
 import org.siloserver.silo.model.subtitles.SubtitleAiStatus
 import org.siloserver.silo.model.subtitles.SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS
@@ -1191,6 +1192,13 @@ class PlayerViewModel(
                 notice = DIRECT_PATH_FAILURE_NOTICE,
                 state = state,
             ) != null
+        }
+
+        override suspend fun playsOnFromBuffer(sessionId: String): Boolean = withContext(Dispatchers.Main.immediate) {
+            val state = _uiState.value
+            state.sessionId == sessionId && state.error == null && bufferingQualityAdapter.playsOnFromBuffer(
+                remainingMs = ((state.duration - state.position) * 1_000).toLong().takeIf { state.duration > 0 },
+            )
         }
 
         override suspend fun stopForDirect(sessionId: String): Boolean = withContext(Dispatchers.Main.immediate) {
@@ -7390,8 +7398,11 @@ class PlayerViewModel(
         return mobileSubtitleTransactions.selectFromRefresh(owner, identity)
     }
 
+    private var aiQuotaRevision = 0L
+
     /** Refresh the transcription quota; non-limited / failed lookups hide the counter (web parity). */
     fun refreshAiQuota() {
+        val revision = ++aiQuotaRevision
         viewModelScope.launch {
             val owner = subtitlesRepository.captureJobAuthority() ?: return@launch
             val quota = when (val r = subtitlesRepository.aiQuota()) {
@@ -7399,6 +7410,7 @@ class PlayerViewModel(
                 else -> null
             }
             val now = subtitlesRepository.captureJobAuthority()
+            if (revision != aiQuotaRevision) return@launch
             if (owner.isSameIdentityAs(now) && owner.profileId == now?.profileId && owner.profileToken == now?.profileToken)
                 _subtitleTools.update { it.copy(quota = quota) }
         }
@@ -7465,6 +7477,9 @@ class PlayerViewModel(
                         if (samePlayback()) _subtitleTools.update { it.copy(activeJob = update, activeJobNote = null) }
                     }
                     if (!ownsRequest()) return@launch liveSubtitles.ended()
+                    // The server may give this job's allowance back while the sheet is open.
+                    val transcribes = kind == SubtitleAiJobKind.Transcribe || kind == SubtitleAiJobKind.TranscribeTranslate
+                    if (transcribes && outcome !is SubtitlesRepository.SubtitleJobOutcome.Completed) refreshAiQuota()
                     when (outcome) {
                         is SubtitlesRepository.SubtitleJobOutcome.Completed -> {
                             selectFinishedAiSubtitle(outcome.resultSubtitleId)

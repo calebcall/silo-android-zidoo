@@ -119,6 +119,12 @@ android {
         applicationId = "org.siloserver.silo"
         manifestPlaceholders["siloLauncherLabel"] = "@string/app_name"
         manifestPlaceholders["zidooProbeEnabled"] = "false"
+        // `-PsiloApplicationIdSuffix=.bench` installs a build beside the real
+        // app, so scripts/tv-ui-benchmark.py can time it on a TV in daily use.
+        providers.gradleProperty("siloApplicationIdSuffix").orNull?.takeIf { it.isNotBlank() }?.let { suffix ->
+            require(siloReleaseChannel.get() != "release") { "A store build can't have an application ID suffix." }
+            applicationIdSuffix = suffix
+        }
         minSdk = 24
         targetSdk = 36
         // Two artifacts under one listing need distinct versionCodes: phone =
