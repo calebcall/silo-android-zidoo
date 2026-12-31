@@ -17,13 +17,14 @@ Choose the signing key first. Android only updates an installed app when the new
 
 ### Update for an installed release
 
-The TV version code is `siloVersionCode * 2 + 1`, so 1004 becomes 2009. Raise `siloVersionCode` and `siloBuildNumber` for every release. The build number is shown in Settings and reported to the server.
+The TV version code is `siloVersionCode * 2 + 1`, so 1005 becomes 2011. Raise `siloVersionCode` and `siloBuildNumber` for every release. The build number is shown in Settings and reported to the server.
 
 | Release | siloVersionCode | siloBuildNumber | Installed version code |
 |---|---|---|---|
 | 0.1.1 | 1002 | 2 | 2005 |
 | 0.1.2 | 1003 | 3 | 2007 |
 | 0.1.3 | 1004 | 4 | 2009 |
+| 0.1.4 | 1005 | 5 | 2011 |
 
 Run this from the repository root in zsh. Gradle signs the APKs with the Zidoo release key. Keep the keystore and its password out of git.
 
@@ -39,9 +40,9 @@ Run this from the repository root in zsh. Gradle signs the APKs with the Zidoo r
 
     ./gradlew :androidTvApp:assembleRelease \
       -PzidooDev=true \
-      -PsiloVersionName=0.1.3 \
-      -PsiloVersionCode=1004 \
-      -PsiloBuildNumber=4 \
+      -PsiloVersionName=0.1.4 \
+      -PsiloVersionCode=1005 \
+      -PsiloBuildNumber=5 \
       -PsiloReleaseChannel=sideload \
       -Dorg.gradle.jvmargs="-Xmx8g -Dfile.encoding=UTF-8" \
       --max-workers=2
